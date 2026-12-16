@@ -1,20 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { BENCH, CELL_H, CELL_W, COURT_PLACES, COURT_WIDTH, DESK, DOOR, GAPS, MAIN_AISLE, WARM_UP, type CourtPlace, type Point } from "./layout";
+import { CALL_AREA, CELL_H, CELL_W, COURT_PLACES, COURT_WIDTH, DESK, DOOR, INNER_LANES, MAIN_AISLE, MATCH_COURTS, SEATS_PER_SIDE, courtAt, type CourtPlace, type Point } from "./layout";
 import { OPENING_CAPTION, captionOf, createHall, createSeats, route, takeSeat, winsMatch, type Hall, type Walker } from "./sim";
 
 const STEP = 1 / 30;
 const MINUTE = 60 / STEP;
+/** For tests that run the hall for many minutes. */
+const LONG = { timeout: 60_000 };
 
-/** Where people go off court: the door, the desk, the referees' gaps, the warm-up area and every seat. */
+/** Where people go off court: the door, the desk, where referees start, and every seat. */
 const PLACES: Point[] = [
   DOOR,
-  [DESK.x + 4, DESK.y + 12],
-  [DESK.x + DESK.w - 4, DESK.y + 14],
-  [GAPS[1]!, MAIN_AISLE],
-  [GAPS[3]!, MAIN_AISLE],
-  [WARM_UP.x + 8, WARM_UP.y + 8],
-  [WARM_UP.x + WARM_UP.w - 8, WARM_UP.y + WARM_UP.h - 8],
-  [BENCH.x + 3, BENCH.y - 2],
+  [DESK.x + 4, DESK.y - 4],
+  [DESK.x + DESK.w - 4, DESK.y - 4],
+  ...INNER_LANES.map((x): Point => [x, MAIN_AISLE]),
   ...createSeats().map((s): Point => [s.x, s.y]),
 ];
 
@@ -29,24 +27,19 @@ const onCourt = (c: CourtPlace): Point[] => [
   [c.x + 49.5, c.y + 23],
 ];
 
-const inCell = (c: CourtPlace, [x, y]: Point) => x >= c.cellX && x < c.cellX + CELL_W && y >= c.cellY && y < c.cellY + CELL_H;
+/** Does a leg of a way, always straight along or across, touch a box? */
+const touches = (a: Point, b: Point, x: number, y: number, w: number, h: number) =>
+  Math.max(a[0], b[0]) >= x && Math.min(a[0], b[0]) < x + w && Math.max(a[1], b[1]) >= y && Math.min(a[1], b[1]) < y + h;
 
-/** The courts a way goes into. Every leg runs straight along or across, so it is in a court where its box overlaps the court's. */
-function courtsEntered(from: Point, way: Point[]): number[] {
-  const entered: number[] = [];
-  let at = from;
-  for (const next of way) {
-    const [left, right] = [Math.min(at[0], next[0]), Math.max(at[0], next[0])];
-    const [top, bottom] = [Math.min(at[1], next[1]), Math.max(at[1], next[1])];
-    for (const c of COURT_PLACES) if (right >= c.cellX && left < c.cellX + CELL_W && bottom >= c.cellY && top < c.cellY + CELL_H) entered.push(c.n);
-    at = next;
-  }
-  return entered;
-}
+const legsOf = (from: Point, way: Point[]) => way.map((to, i): [Point, Point] => [i === 0 ? from : way[i - 1]!, to]);
+
+/** The courts a way goes into. */
+const courtsEntered = (from: Point, way: Point[]): number[] =>
+  legsOf(from, way).flatMap(([a, b]) => COURT_PLACES.filter((c) => touches(a, b, c.cellX, c.cellY, CELL_W, CELL_H)).map((c) => c.n));
 
 describe("route", () => {
   const points = [...PLACES, ...COURT_PLACES.flatMap(onCourt)];
-  const home = (p: Point) => COURT_PLACES.find((c) => inCell(c, p))?.n;
+  const home = (p: Point) => courtAt(p)?.n;
 
   it("always ends at the destination", () => {
     for (const from of points) for (const to of points) expect(route(from, to).at(-1)).toEqual(to);
@@ -71,6 +64,14 @@ describe("route", () => {
     }
     expect(crossings).toEqual([]);
   });
+
+  it("goes round the call area's benches, not through them", () => {
+    const [left, right] = [CALL_AREA.benchesX[0], CALL_AREA.benchesX[1] + 3];
+    const through = points.flatMap((from) =>
+      points.filter((to) => legsOf(from, route(from, to)).some(([a, b]) => touches(a, b, left, CALL_AREA.top - 3, right - left, (SEATS_PER_SIDE - 1) * CALL_AREA.spacing + 6))),
+    );
+    expect(through).toEqual([]);
+  });
 });
 
 describe("a match", () => {
@@ -85,7 +86,7 @@ describe("a match", () => {
     expect(winsMatch([29, 30], 1)).toBe(true);
   });
 
-  it("ends in the hall only when it has been won, and never plays on after", () => {
+  it("ends in the hall only when it has been won, and never plays on after", LONG, () => {
     const hall = createHall(11);
     const before = hall.courts.map((c) => c.state);
     const results: string[] = [];
@@ -122,7 +123,7 @@ describe("the call area", () => {
     expect(takeSeat(seats, someone())).toBe(seats[4]);
   });
 
-  it("never holds more than its seats through the day, nor anyone twice", () => {
+  it("never holds more than its seats through the day, nor anyone twice", LONG, () => {
     const hall = createHall(11);
     let most = 0;
     let twice = 0;
@@ -141,6 +142,76 @@ describe("the call area", () => {
   });
 });
 
+describe("how players move through the hall", () => {
+  it("goes from the call area to a warm-up court, and from there to a match", LONG, () => {
+    const hall = createHall(11);
+    let sitting = new Set<Walker>();
+    let called = new Map<number, Walker[]>();
+    const warmed = new Map<number, number>();
+    const problems: string[] = [];
+    let toWarmUp = 0;
+    const matchesOn = new Map<number, number>();
+    for (let k = 0; k < 40 * MINUTE; k++) {
+      const before = new Map(hall.courts.map((c) => [c.n, { players: c.players.length, warmedUp: c.warmedUp }]));
+      hall.step(STEP);
+      for (const c of hall.courts) {
+        if (c.state !== "arriving" || called.has(c.n)) continue;
+        if (c.warmUp) {
+          toWarmUp++;
+          if (!c.called.every((w) => sitting.has(w))) problems.push("to warm up, but not from the call area");
+        } else {
+          matchesOn.set(c.n, (matchesOn.get(c.n) ?? 0) + 1);
+          // They set off from where they were warming up, on one warm-up court, which they had used for long enough.
+          const from = new Set(c.called.map((w) => courtAt([w.x, w.y])));
+          const [court] = from;
+          if (from.size !== 1 || !court?.warmUp) problems.push("to a match, but not from a warm-up court");
+          else if (before.get(court.n)!.players !== c.called.length) problems.push("only some of those warming up");
+          else warmed.set(k, before.get(court.n)!.warmedUp);
+        }
+        if (c.called.length !== 2 && c.called.length !== 4) problems.push(`${c.called.length} called`);
+      }
+      called = new Map(hall.courts.filter((c) => c.state === "arriving").map((c) => [c.n, c.called]));
+      sitting = new Set(hall.walkers.filter((w) => w.sitting));
+    }
+    expect([...new Set(problems)]).toEqual([]);
+    expect(Math.min(...warmed.values())).toBeGreaterThanOrEqual(9.9);
+    expect(toWarmUp).toBeGreaterThan(10);
+    // Every match court goes on being used: nobody is stuck on the way.
+    expect(matchesOn.size).toBe(MATCH_COURTS);
+  });
+
+  it("keeps score on the match courts only", LONG, () => {
+    const hall = createHall(11);
+    const warmUps = hall.courts.filter((c) => c.warmUp);
+    expect(warmUps.map((c) => c.n)).toEqual([9, 10]);
+    let scored = 0;
+    for (let k = 0; k < 10 * MINUTE; k++) {
+      hall.step(STEP);
+      if (warmUps.some((c) => c.score[0] + c.score[1] > 0 || c.winner !== null)) scored++;
+    }
+    expect(scored).toBe(0);
+  });
+});
+
+describe("the crowd", () => {
+  it("has a wave every six to eight seconds, which comes and goes", LONG, () => {
+    const hall = createHall(11);
+    const starts: number[] = [];
+    let settled = 0;
+    for (let k = 0; k < 5 * MINUTE; k++) {
+      hall.step(STEP);
+      if (hall.lastWave !== null && hall.lastWave !== starts.at(-1)) starts.push(hall.lastWave);
+      // Five seconds after one sets off, next to nobody is still on their feet.
+      if (hall.lastWave !== null && hall.time - hall.lastWave > 5 && hall.crowd.filter((p) => p.up > 0).length < hall.crowd.length / 10) settled++;
+    }
+    const gaps = starts.slice(1).map((t, i) => t - starts[i]!);
+    expect(starts.length).toBeGreaterThan(35);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(6 - 2 * STEP);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(8 + 2 * STEP);
+    expect(settled).toBeGreaterThan(MINUTE / 2);
+  });
+});
+
 describe("the hall", () => {
   const seen = (hall: Hall) =>
     JSON.stringify({
@@ -150,7 +221,7 @@ describe("the hall", () => {
       board: hall.board,
     });
 
-  it("starts and goes on the same way from the same seed", () => {
+  it("starts and goes on the same way from the same seed", LONG, () => {
     const [a, b, other] = [createHall(11), createHall(11), createHall(12)];
     expect(seen(a)).toBe(seen(b));
     expect(seen(a)).not.toBe(seen(other));
@@ -162,7 +233,7 @@ describe("the hall", () => {
   });
 
   it("says the time, and what is going on, in its caption", () => {
-    expect(OPENING_CAPTION).toEqual({ clock: "MAIN HALL · SAT 10:12", counts: "8 courts · 7 live" });
-    expect(captionOf(createHall(11))).toEqual({ clock: "MAIN HALL · SAT 10:12", counts: "8 courts · 7 live · 6 in call area · next call: court 7" });
+    expect(OPENING_CAPTION).toEqual({ clock: "MAIN HALL · SAT 10:12", counts: "10 courts · 7 live" });
+    expect(captionOf(createHall(11))).toEqual({ clock: "MAIN HALL · SAT 10:12", counts: "10 courts · 7 live · 4 warming up · 6 in call area" });
   });
 });

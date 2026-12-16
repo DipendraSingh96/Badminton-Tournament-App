@@ -1,16 +1,43 @@
 import { drawText } from "./font";
-import { BENCH, BOARD, CELL_H, CELL_W, COURT_LENGTH, COURT_PLACES, COURT_WIDTH, DESK, HALL_H, HALL_W, MAIN_AISLE, RIGHT_WALL, SERVICE_Y, WARM_UP } from "./layout";
+import {
+  BOARD,
+  CALL_AREA,
+  CELL_H,
+  CELL_W,
+  COURT_LENGTH,
+  COURT_PLACES,
+  COURT_WIDTH,
+  DESK,
+  HALL_H,
+  HALL_W,
+  LEFT_WALL,
+  MAIN_AISLE,
+  MIDDLE_X,
+  OVERRUN,
+  RIGHT_STAND,
+  RIGHT_WALL,
+  SEATS_PER_SIDE,
+  SERVICE_Y,
+  STAND_ROW,
+  STAND_ROWS,
+  STAND_W,
+} from "./layout";
 import type { Palette } from "./palette";
 import { clamp, lerp, shuttleProgress, type Court, type Hall } from "./sim";
 import { drawPerson, drawSpectator, pixel } from "./sprites";
 
 type Context = CanvasRenderingContext2D;
 
-/** Rows of seats in a stand, and how deep each is. */
-const STAND_ROWS = 4;
-const STAND_ROW_H = 6;
-/** The device's pixels beyond this many per CSS pixel aren't worth filling. */
-const MAX_PIXEL_RATIO = 2;
+/**
+ * What must be seen, in hall pixels: the courts with two rows of audience on
+ * either side, and all but the very edges from top to bottom. The picture is
+ * as large as whole pixels allow with that in view.
+ */
+const IN_VIEW_W = RIGHT_STAND - STAND_W + 4 * STAND_ROW;
+const IN_VIEW_H = HALL_H - 8;
+/** The middle of that view is this far below the hall's own middle: the desk is at the very bottom. */
+const VIEW_DROP = 2;
+/** Never smaller than this many of the screen's pixels to one of the hall's. */
 const MIN_SCALE = 2;
 
 /** Everything that never moves: floor, stands, walls, courts and the service strip. */
@@ -19,23 +46,18 @@ export function drawStatic(c: Context, colours: Palette): void {
     c.fillStyle = colour;
     c.fillRect(x, y, w, h);
   };
-  fill(colours.background, 0, 0, HALL_W, HALL_H);
-  fill(colours.floor, 2, 26, HALL_W - 4, HALL_H - 52);
-  for (let y = 28; y < HALL_H - 26; y += 6) fill(colours.floorboard, 2, y, HALL_W - 4, 1);
+  const top = -OVERRUN;
+  const height = HALL_H + 2 * OVERRUN;
+  fill(colours.floor, 0, top, HALL_W, height);
+  for (let y = top + 4; y < top + height; y += 6) fill(colours.floorboard, STAND_W, y, RIGHT_STAND - STAND_W, 1);
 
-  // Stands, along the top and the bottom.
-  for (const top of [true, false]) {
-    const y0 = top ? 0 : HALL_H - 24;
-    for (let r = 0; r < STAND_ROWS; r++) fill(r % 2 ? colours.card : colours.inset, 4, y0 + r * STAND_ROW_H, RIGHT_WALL - 6, STAND_ROW_H);
-    fill(colours.dim, 4, top ? y0 + 24 : y0, RIGHT_WALL - 6, 1);
-  }
-  for (let x = 6; x < HALL_W - 6; x += 4) fill(colours.dim, x, SERVICE_Y - 2, 2, 1);
-
-  // Walls, and the door.
-  fill(colours.dim, 2, 25, 1, HALL_H - 50);
-  fill(colours.dim, HALL_W - 3, 25, 1, HALL_H - 50);
-  fill(colours.floor, 2, MAIN_AISLE - 6, 1, 12);
-  drawText(c, "IN", 5, MAIN_AISLE - 12, colours.dim);
+  // The stands, their rows running up and down, and the way in under the left one.
+  for (const x0 of [0, RIGHT_STAND]) for (let r = 0; r < STAND_ROWS; r++) fill(r % 2 ? colours.card : colours.inset, x0 + r * STAND_ROW, top, STAND_ROW, height);
+  fill(colours.dim, LEFT_WALL, top, 1, height);
+  fill(colours.dim, RIGHT_WALL, top, 1, height);
+  fill(colours.floor, 0, MAIN_AISLE - 5, LEFT_WALL + 1, 10);
+  drawText(c, "IN", STAND_W - 12, MAIN_AISLE - 2, colours.dim);
+  for (let x = LEFT_WALL + 5; x < RIGHT_WALL - 4; x += 4) fill(colours.dim, x, SERVICE_Y, 2, 1);
 
   for (const court of COURT_PLACES) {
     fill(colours.card, court.cellX, court.cellY, CELL_W, CELL_H);
@@ -58,32 +80,22 @@ export function drawStatic(c: Context, colours: Palette): void {
     fill(colours.dim, court.x + 33, court.y - 2, 1, COURT_WIDTH + 4);
     fill(colours.foreground, court.x + 33, court.y - 3, 1, 1);
     fill(colours.foreground, court.x + 33, court.y + COURT_WIDTH + 2, 1, 1);
-    drawText(c, String(court.n), court.cellX + 2, court.cellY + 2, colours.dim);
+    if (court.warmUp) drawText(c, "WARM-UP", court.cellX + 9, court.cellY + 1, colours.muted);
+    else drawText(c, String(court.n), court.cellX + 2, court.cellY + 2, colours.dim);
   }
 
-  drawText(c, "CONTROL DESK", DESK.x, DESK.y - 12, colours.muted);
+  drawText(c, "CONTROL DESK", DESK.x, SERVICE_Y + 3, colours.muted);
   fill(colours.inset, DESK.x, DESK.y, DESK.w, 7);
-  fill(colours.dim, DESK.x, DESK.y, DESK.w, 1);
+  fill(colours.dim, DESK.x, DESK.y + 6, DESK.w, 1);
   for (let k = 0; k < 4; k++) fill(colours.card, DESK.x + 6 + k * 14, DESK.y + 2, 6, 3);
 
-  drawText(c, "ORDER OF PLAY", BOARD.x, BOARD.y - 8, colours.muted);
+  drawText(c, "ORDER OF PLAY", BOARD.x, SERVICE_Y + 3, colours.muted);
   fill(colours.card, BOARD.x, BOARD.y, BOARD.w, BOARD.h);
   fill(colours.dim, BOARD.x, BOARD.y, BOARD.w, 1);
   fill(colours.dim, BOARD.x, BOARD.y + BOARD.h - 1, BOARD.w, 1);
 
-  drawText(c, "CALL AREA", BENCH.x, BENCH.y - 10, colours.muted);
-  fill(colours.inset, BENCH.x, BENCH.y, 66, 3);
-  fill(colours.inset, BENCH.x, BENCH.y + 12, 66, 3);
-
-  drawText(c, "WARM-UP", WARM_UP.x, WARM_UP.y - 8, colours.muted);
-  for (let x = WARM_UP.x; x < WARM_UP.x + WARM_UP.w; x += 3) {
-    fill(colours.dim, x, WARM_UP.y, 1, 1);
-    fill(colours.dim, x, WARM_UP.y + WARM_UP.h, 1, 1);
-  }
-  for (let y = WARM_UP.y; y <= WARM_UP.y + WARM_UP.h; y += 3) {
-    fill(colours.dim, WARM_UP.x, y, 1, 1);
-    fill(colours.dim, WARM_UP.x + WARM_UP.w, y, 1, 1);
-  }
+  drawText(c, "CALL AREA", MIDDLE_X - 17, CALL_AREA.top - 10, colours.muted);
+  for (const x of CALL_AREA.benchesX) fill(colours.inset, x, CALL_AREA.top - 3, 3, (SEATS_PER_SIDE - 1) * CALL_AREA.spacing + 6);
 }
 
 /** The shuttle: its shadow on the floor, a trail, and itself above. */
@@ -116,12 +128,8 @@ function drawShuttle(c: Context, colours: Palette, court: Court): void {
   pixel(c, x + (f.toX > f.fromX ? -1 : 1), y, colours.foreground);
 }
 
-function drawCourt(c: Context, colours: Palette, court: Court, time: number): void {
-  if (court.state === "arriving" && Math.sin(time * 8) > 0) {
-    c.fillStyle = colours.callWash;
-    c.fillRect(court.x, court.y, COURT_LENGTH, COURT_WIDTH);
-  }
-  // The umpire, in their chair.
+/** A match court's umpire, in their chair, and its scoreboard. */
+function drawOfficials(c: Context, colours: Palette, court: Court): void {
   const umpire = { x: court.x + 33, y: court.y - 5 };
   c.fillStyle = colours.inset;
   c.fillRect(umpire.x - 2, umpire.y - 2, 5, 4);
@@ -137,9 +145,17 @@ function drawCourt(c: Context, colours: Palette, court: Court, time: number): vo
     pixel(c, boardX + 10, boardY + 4, colours.dim);
     drawText(c, String(court.score[1]).padStart(2, "0"), boardX + 13, boardY + 1, colours.foreground);
   } else drawText(c, "- -", boardX + 5, boardY + 1, colours.dim);
+}
+
+function drawCourt(c: Context, colours: Palette, court: Court, time: number): void {
+  if (!court.warmUp && court.state === "arriving" && Math.sin(time * 8) > 0) {
+    c.fillStyle = colours.callWash;
+    c.fillRect(court.x, court.y, COURT_LENGTH, COURT_WIDTH);
+  }
+  if (!court.warmUp) drawOfficials(c, colours, court);
 
   // The half that has just won the point.
-  if (court.state === "dead" && court.timer > 1.1) {
+  if (!court.warmUp && court.state === "dead" && court.timer > 1.1) {
     c.fillStyle = colours.pointWash;
     c.fillRect(court.x + (court.server ? 34 : 0), court.y, 33, COURT_WIDTH);
   }
@@ -148,10 +164,10 @@ function drawCourt(c: Context, colours: Palette, court: Court, time: number): vo
 }
 
 /** Everything that moves, over the static layer. */
-export function drawDynamic(c: Context, colours: Palette, hall: Hall, still: CanvasImageSource): void {
+export function drawDynamic(c: Context, colours: Palette, hall: Hall, still: CanvasImageSource, inView: (x: number, y: number) => boolean): void {
   const { time } = hall;
-  c.drawImage(still, 0, 0);
-  for (const p of hall.crowd) drawSpectator(c, colours, p, time);
+  c.drawImage(still, 0, -OVERRUN);
+  for (const p of hall.crowd) if (inView(p.x, p.y)) drawSpectator(c, colours, p, time);
   hall.board.forEach((line, k) => {
     c.fillStyle = line.highlight > 0 && Math.sin(time * 16) > 0 ? colours.knockout : k === 0 ? colours.muted : colours.dim;
     c.fillRect(BOARD.x + 4, BOARD.y + 3 + k * 3, line.length, 1);
@@ -159,9 +175,9 @@ export function drawDynamic(c: Context, colours: Palette, hall: Hall, still: Can
     c.fillRect(BOARD.x + BOARD.w - 10, BOARD.y + 3 + k * 3, 6, 1);
   });
   for (const court of hall.courts) drawCourt(c, colours, court, time);
-  for (const d of hall.desk) drawPerson(c, colours, d.x, d.y, d.look > 0.6 ? 0 : d.look < -0.6 ? 2 : 1, "muted");
+  for (const d of hall.desk) drawPerson(c, colours, d.x, d.y, d.look > 0.6 ? 0 : d.look < -0.6 ? 2 : 3, "muted");
   for (const w of hall.walkers) {
-    const walking = (w.path.length > 0 || w.warm > 0) && !w.sitting;
+    const walking = w.path.length > 0 && w.wait <= 0 && !w.sitting;
     drawPerson(c, colours, w.x, w.y, w.dir, w.shirt, { racket: w.kind === "player" && !w.sitting, step: walking ? w.step : undefined, tube: w.tube });
   }
   const called = hall.calling.left > 0 ? hall.calling.court : null;
@@ -185,48 +201,47 @@ export interface Renderer {
 }
 
 /**
- * Draws the hall at one pixel to one, then blown up by a whole number so its
- * pixels stay square. A hall larger than the panel drifts slowly about in it;
- * a smaller one sits in the middle.
+ * Draws the hall at one pixel to one, then blown up by a whole number of the
+ * screen's own pixels, so its pixels are all the same size and square. It sits
+ * in the middle of its panel; where the panel is too short for all of it, it
+ * drifts slowly up and down.
  */
 export function createRenderer(canvas: HTMLCanvasElement, colours: Palette): Renderer {
   const screen = context(canvas);
   const still = document.createElement("canvas");
   still.width = HALL_W;
-  still.height = HALL_H;
-  drawStatic(context(still), colours);
+  still.height = HALL_H + 2 * OVERRUN;
+  const floor = context(still);
+  floor.setTransform(1, 0, 0, 1, 0, OVERRUN);
+  drawStatic(floor, colours);
   const buffer = document.createElement("canvas");
   const small = context(buffer);
   let scale = MIN_SCALE;
-  let ratio = 1;
 
-  const offset = (room: number, size: number, sway: number) => Math.round((room - size) * (size > room ? 0.5 + 0.5 * Math.sin(sway) : 0.5));
+  const offset = (room: number, size: number, least: number, sway: number) => Math.round((room - size) / 2 + (room < least ? ((least - room) / 2) * Math.sin(sway) : 0));
 
   return {
     resize(panelWidth, panelHeight, pixelRatio) {
-      ratio = Math.min(pixelRatio || 1, MAX_PIXEL_RATIO);
-      const width = Math.max(1, panelWidth);
-      const height = Math.max(1, panelHeight);
-      scale = Math.max(MIN_SCALE, Math.min(Math.floor(width / (HALL_W + 6)), Math.floor(height / (HALL_H + 6))));
+      const width = Math.max(1, Math.round(panelWidth * (pixelRatio || 1)));
+      const height = Math.max(1, Math.round(panelHeight * (pixelRatio || 1)));
+      scale = Math.max(MIN_SCALE, Math.min(Math.floor(width / IN_VIEW_W), Math.floor(height / IN_VIEW_H)));
       buffer.width = Math.ceil(width / scale);
       buffer.height = Math.ceil(height / scale);
-      canvas.width = Math.round(width * ratio);
-      canvas.height = Math.round(height * ratio);
+      canvas.width = width;
+      canvas.height = height;
     },
     draw(hall) {
-      const ox = offset(buffer.width, HALL_W, hall.time * 0.045);
-      const oy = offset(buffer.height, HALL_H, hall.time * 0.03);
+      const ox = offset(buffer.width, HALL_W, IN_VIEW_W, hall.time * 0.045);
+      const oy = offset(buffer.height, HALL_H, IN_VIEW_H, hall.time * 0.03) - VIEW_DROP;
       small.setTransform(1, 0, 0, 1, 0, 0);
       small.fillStyle = colours.background;
       small.fillRect(0, 0, buffer.width, buffer.height);
       small.setTransform(1, 0, 0, 1, ox, oy);
-      drawDynamic(small, colours, hall, still);
+      drawDynamic(small, colours, hall, still, (x, y) => x + ox > -4 && x + ox < buffer.width + 4 && y + oy > -4 && y + oy < buffer.height + 4);
 
-      screen.setTransform(1, 0, 0, 1, 0, 0);
       screen.imageSmoothingEnabled = false;
-      screen.drawImage(buffer, 0, 0, buffer.width * scale * ratio, buffer.height * scale * ratio);
+      screen.drawImage(buffer, 0, 0, buffer.width * scale, buffer.height * scale);
       // The lights over each court.
-      screen.setTransform(ratio, 0, 0, ratio, 0, 0);
       const radius = 60 * scale;
       for (const court of hall.courts) {
         const x = (ox + court.x + 33) * scale;

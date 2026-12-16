@@ -82,7 +82,7 @@ export function HallScene() {
 
   return (
     <div className="hall-wrap">
-      <div ref={panel} role="img" aria-label="Animated top-down view of an eight-court badminton hall during a tournament" className="hall-panel">
+      <div ref={panel} role="img" aria-label="Animated top-down view of a ten-court badminton hall during a tournament" className="hall-panel">
         <canvas ref={canvas} aria-hidden="true" className="hall-canvas" />
       </div>
       <div aria-hidden="true" className="hall-caption">

@@ -10,9 +10,10 @@
 .hall-panel {
   position: relative;
   width: 100%;
-  aspect-ratio: 1.62;
-  max-height: 78svh;
-  min-height: 360px;
+  /* From under the page's top bar to the bottom of the window, with room for the caption. */
+  height: calc(100svh - 162px);
+  min-height: 560px;
+  max-height: 1100px;
   justify-self: center;
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -98,8 +99,8 @@
 
 @media (max-width: 960px) {
   .hall-panel {
-    aspect-ratio: auto;
-    height: min(72svh, 560px);
+    height: min(72svh, 460px);
+    min-height: 400px;
   }
 }
 

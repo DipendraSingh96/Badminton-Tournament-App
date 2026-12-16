@@ -68,28 +68,27 @@ export function drawPerson(c: CanvasRenderingContext2D, colours: Palette, atX: n
 export interface Spectator {
   x: number;
   y: number;
-  /** Facing the courts: down from the top stand, up from the bottom one. */
-  face: 1 | 3;
+  /** Facing the courts: right from the left stand, left from the right one. */
+  face: 0 | 2;
   shirt: Shirt;
   /** Where they are in their own fidgeting. */
   phase: number;
   /** Seconds left on their feet. */
   up: number;
-  top: boolean;
 }
 
-/** Someone in the stands: a bob now and then, and arms up while cheering. */
+/** Someone in the stands: a lean forward now and then, and on their feet with arms out while cheering. */
 export function drawSpectator(c: CanvasRenderingContext2D, colours: Palette, p: Spectator, time: number): void {
   const up = p.up > 0 ? 1 : 0;
-  const bob = Math.sin(time * 2 + p.phase) > 0.96 ? 1 : 0;
-  const y = p.y - up - bob;
+  const lean = Math.sin(time * 2 + p.phase) > 0.96 ? 1 : 0;
+  const forward = p.face === 0 ? 1 : -1;
+  const x = p.x + forward * (up + lean);
   const shirt = colours[p.shirt];
   c.fillStyle = shirt;
-  c.fillRect(p.x - 1, y - 1, 3, 2);
-  c.fillStyle = colours.accentForeground;
-  c.fillRect(p.x, p.face === 1 ? y : y - 1, 1, 1);
+  c.fillRect(p.face === 0 ? x - 1 : x, p.y - 1, 2, 3);
+  pixel(c, x, p.y, colours.accentForeground);
   if (up) {
-    pixel(c, p.x - 2, y - 2, shirt);
-    pixel(c, p.x + 2, y - 2, shirt);
+    pixel(c, x + forward, p.y - 2, shirt);
+    pixel(c, x + forward, p.y + 2, shirt);
   }
 }
