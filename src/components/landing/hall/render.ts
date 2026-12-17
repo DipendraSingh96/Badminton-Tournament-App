@@ -274,7 +274,7 @@ export function drawDynamic(c: Context, colours: Palette, hall: Hall, seated: Ca
       prize: w.prize,
       giving: w.giving > 0,
       sad: w.sad,
-      arms: w.hopping && Math.sin(time * 9 + w.x) > 0,
+      arms: (w.hopping || w.cheering) && Math.sin(time * 9 + w.x) > 0,
     });
     if (w.mark) drawMark(c, colours, w.mark, w.x, y);
   }

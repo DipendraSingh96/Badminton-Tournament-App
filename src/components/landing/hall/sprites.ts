@@ -149,7 +149,12 @@ export interface Spectator extends StandSeat {
   /** Seconds left on their feet. */
   up: number;
   /** In their seat, on the way to it or out by the back, or not here. */
-  state: "in" | "coming" | "going" | "out";
+  state: "in" | "coming" | "going" | "out" | "front";
+  /** Gone down to the front for a close finish ("front"): where they are, and the way they still have to go. */
+  at: [number, number] | null;
+  way: (readonly [number, number])[];
+  /** On their way back from there. */
+  returning: boolean;
   /** How far they have still to walk to their seat, or have walked from it. */
   away: number;
   speed: number;
@@ -168,6 +173,7 @@ export const alongRow = (p: StandSeat): number => stairHeight(p.stair) - p.y;
 
 /** Where someone in the stands is: in their seat, on their way along their row, or on the stairway behind it. */
 export function spotOf(p: Spectator): readonly [number, number] {
+  if (p.at) return [Math.round(p.at[0]), Math.round(p.at[1])];
   if (p.state === "in") return [p.x, p.y];
   const row = alongRow(p);
   const onStairs = p.away - Math.abs(row);
@@ -196,7 +202,7 @@ const forwardOf = (p: Spectator): 1 | -1 => (p.face === 0 ? 1 : -1);
 
 /** Someone in the stands: sitting still, leaning forward, or on their feet with arms out. No time given: sitting still. */
 export function drawSpectator(c: CanvasRenderingContext2D, colours: Palette, p: Spectator, time: number | null): void {
-  const still = time === null || p.state !== "in";
+  const still = time === null || !(p.state === "in" || (p.state === "front" && p.way.length === 0));
   const cheering = !still && p.up > 0;
   const step = cheering ? 2 : !still && leaning(p, time) ? 1 : 0;
   const [x, y] = spotOf(p);

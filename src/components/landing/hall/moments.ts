@@ -11,27 +11,27 @@ const STRAY = { first: 9, every: [26, 34] } as const;
 const LAST_CALL = { first: 15, every: [50, 70] } as const;
 const INJURY = { first: 62, every: [105, 135] } as const;
 /** Most people who get up to watch a close finish, and how many stay on the benches. */
-const ONLOOKERS = 8;
-const STAY_SEATED = 4;
-/** Round a court, off its lines and clear of the umpire and the scoreboard: places for two, next to each other. */
-const ROUND_A_COURT: readonly (readonly [Point, Point])[] = [
+const ONLOOKERS = 12;
+const STAY_SEATED = 2;
+/** Behind the back line at either end, in an arc: never along the sides, where they would be in the way. Places for two, next to each other. */
+const ARC: readonly (readonly [Point, Point])[] = [
   [
-    [-6, 12],
-    [-6, 30],
+    [16, 15],
+    [16, 26],
   ],
   [
-    [COURT_LENGTH + 5, 12],
-    [COURT_LENGTH + 5, 30],
+    [11, -5],
+    [14, 5],
   ],
   [
-    [14, -4],
-    [26, -4],
-  ],
-  [
-    [COURT_LENGTH - 26, -4],
-    [COURT_LENGTH - 14, -4],
+    [14, 36],
+    [11, 46],
   ],
 ];
+const BEHIND_A_COURT = ARC.flatMap(([a, b]) => [
+  [a, b].map(([x, y]): Point => [-x, y]),
+  [a, b].map(([x, y]): Point => [COURT_LENGTH - 1 + x, y]),
+]);
 
 /** What the moments need of the hall. */
 export interface Floor {
@@ -51,6 +51,9 @@ export interface Floor {
   addVolunteer: (look: Partial<Walker>) => Walker;
   endMatch: (c: Court, winner: Side) => void;
   say: (text: string, seconds: number) => void;
+  /** The audience beside a court, down to the front rows and back. */
+  crowdToFront: (c: Court) => void;
+  crowdBack: () => void;
   /** Waiting for a match of their own. */
   isBooked: (w: Walker) => boolean;
 }
@@ -310,7 +313,7 @@ export function createMoments(floor: Floor): Moments {
     });
     const far = ([w]: Walker[]) => Math.hypot(w!.x - c.x - NET_X, w!.y - c.y);
     const groups: Walker[][] = [];
-    const spots = ROUND_A_COURT.map((pair) => [...pair]);
+    const spots = BEHIND_A_COURT.map((pair) => [...pair]);
     const watching: Walker[] = [];
     for (const unit of units.sort((a, b) => far(a) - far(b))) {
       if (groups.flat().length + unit.length > Math.min(ONLOOKERS, free.length - STAY_SEATED)) continue;
@@ -326,28 +329,30 @@ export function createMoments(floor: Floor): Moments {
         unit,
         places.map(([x, y]): Point => [c.x + x, c.y + y]),
         (w) => {
-          w.dir = w.x < c.x ? 0 : w.x > c.x + COURT_LENGTH ? 2 : 1;
+          w.dir = w.x < c.x ? 0 : 2;
           watching.push(w);
         },
       );
     }
+    floor.crowdToFront(c);
     const { players } = c;
     let points = c.score[0] + c.score[1];
-    let jumping = 0;
+    let cheering = 0;
     while (c.players === players && c.state !== "handshake") {
       const dt = yield;
-      if (jumping > 0) jumping -= dt;
-      // Up they go at every point.
+      if (cheering > 0) cheering -= dt;
+      // Arms up at every point.
       if (c.score[0] + c.score[1] !== points) {
         points = c.score[0] + c.score[1];
-        jumping = 0.9;
+        cheering = 0.9;
       }
-      for (const w of watching) w.hopping = jumping > 0;
+      for (const w of watching) Object.assign(w, { cheering: cheering > 0, mark: cheering > 0 ? "!" : null });
     }
-    for (const w of watching) Object.assign(w, { hopping: true, mark: "!" });
+    for (const w of watching) Object.assign(w, { cheering: true, mark: "!" });
     yield* pause(2.4);
+    floor.crowdBack();
     for (const unit of groups) {
-      for (const w of unit) Object.assign(w, { hopping: false, mark: null, speed: 32 });
+      for (const w of unit) Object.assign(w, { cheering: false, mark: null, speed: 32 });
       floor.seatPlayers(unit, c);
     }
     nailBiter = null;

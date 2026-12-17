@@ -144,7 +144,7 @@ function registration(kit: Kit): void {
     const y = random.between(ENTRANCE.top + 4, ENTRANCE.bottom - 9);
     const pressing = random.between(DESK.x - 4, DESK.x + DESK.w + 3);
     for (let k = 0; k < people; k++) {
-      players.push(kit.addPlayer([DOOR[0] - random.between(0, 4), y + k * 5], { team, shirt: team.shirt, wait: wait + k * 0.1, speed, pressing: pressing + k * 5 }));
+      players.push(kit.addPlayer([DOOR[0] - random.between(0, 4), y + k * 6], { team, shirt: team.shirt, wait: wait + k * 0.1, speed, pressing: pressing + k * 5 }));
     }
   };
   // In no order; but those who take their time come last.

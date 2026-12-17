@@ -17,13 +17,19 @@ import {
   NET_X,
   OUTER_LANES,
   SEAT_GAP,
+  STAND_ROW,
   STAND_SEATS,
   TOP_AISLE,
   TOP_WALL,
   courtAt,
+  inEntrance,
   metres,
+  stairHeight,
+  stairsBeside,
+  standX,
   type CourtPlace,
   type Point,
+  type StandSeat,
 } from "./layout";
 import { createMoments } from "./moments";
 import { TEAM_COLOURS, toldApart } from "./palette";
@@ -62,7 +68,7 @@ const STAND_PACE: readonly [number, number] = [28, 42];
 /** Round the desk: how close people stand to one another. */
 const ELBOW_ROOM = 5;
 /** Partners walk this far apart, and wait for each other for this many seconds at most. */
-const STEP_APART = 6;
+const STEP_APART = 10;
 const LET_CATCH_UP = 3;
 /** No more arrivals once this many players are about (those on court aside). */
 const MAX_WAITING_PLAYERS = 22;
@@ -75,6 +81,9 @@ const CLOSE_MATCH: { court: number; score: Readonly<Score> } = { court: 5, score
 const SCOREBOARD_TURN = 3;
 /** How many of those who come to play come as a pair, for doubles; the rest play singles. */
 const PAIRS = 0.4;
+/** For a close finish, this many rows at the front fill up, and people hurry to them. */
+const FRONT_ROWS = 5;
+const HURRY = 1.3;
 const CROWD_SHIRTS: readonly Shirt[] = ["foreground", "green", "knockout", "muted", "inset"];
 
 export type Side = 0 | 1;
@@ -115,12 +124,24 @@ interface Junction {
   lanes: readonly number[];
 }
 
+/** The lanes on the left and the right of each column of courts. */
+const OUTER_INNER: readonly (readonly [number, number])[] = [
+  [OUTER_LANES[0], INNER_LANES[0]],
+  [INNER_LANES[1], OUTER_LANES[1]],
+];
+
 /** `middle` is the height a pair's way on to a court, or off it, is chosen by: the same for both of them. */
 function junctionOf(p: Point, middle = p[1]): Junction {
   const court = courtAt(p);
   if (court) {
     const above = middle < court.cellY + CELL_H / 2;
     return { y: CROSS_AISLES[court.row + (above ? 0 : 1)]!, lanes: [OUTER_LANES[court.col], INNER_LANES[court.col]] };
+  }
+  // Behind a court's back line, between it and the lane.
+  const behind = COURT_PLACES.find((c) => p[1] >= c.cellY && p[1] <= c.cellY + CELL_H && p[0] >= OUTER_INNER[c.col]![0] && p[0] <= OUTER_INNER[c.col]![1]);
+  if (behind) {
+    const [left, right] = OUTER_INNER[behind.col]!;
+    return { y: p[1], lanes: [p[0] < behind.x ? left : right] };
   }
   const bench = BENCHES.find((b) => b.seatX === p[0] && b.seatsY.includes(p[1]));
   if (bench) return { y: p[1], lanes: [bench.lane] };
@@ -215,6 +236,8 @@ export interface Walker {
   sad: boolean;
   /** Jumping up and down. */
   hopping: boolean;
+  /** Arms in the air. */
+  cheering: boolean;
   /** Limping. */
   hurt: boolean;
   /** Carrying a first-aid box. */
@@ -541,6 +564,7 @@ export function createHall(seed: number, stage: Stage): Hall {
       mark: null,
       sad: false,
       hopping: false,
+      cheering: false,
       hurt: false,
       box: false,
       gone: false,
@@ -561,12 +585,23 @@ export function createHall(seed: number, stage: Stage): Hall {
   function goTogether(who: readonly Walker[], to: readonly Point[], then: (w: Walker) => void): void {
     const ways = routesTogether(who.map((w): Point => [w.x, w.y]), to);
     const pace = Math.min(...who.map((w) => w.speed));
-    const far = ways.map((way, k) => lengthOf([[who[k]!.x, who[k]!.y], ...way]));
-    const ahead = far.indexOf(Math.min(...far));
-    const gap = who.length > 1 ? Math.max(...far) - far[ahead]! - STEP_APART : 0;
+    const waits = ways.map(() => 0);
+    if (who.length === 2) {
+      // Their ways come together at some corner, and part again near the end: first past it is the one with further to go.
+      const [own, other] = ways as [Point[], Point[]];
+      const same = own.findLast((p) => other.some((o) => o[0] === p[0] && o[1] === p[1])) ?? own.at(-1)!;
+      const parts = ways.map((way, k) => {
+        const at = Math.max(0, way.findLastIndex((p) => p[0] === same[0] && p[1] === same[1]));
+        return { before: lengthOf([[who[k]!.x, who[k]!.y], ...way.slice(0, at + 1)]), after: lengthOf(way.slice(at)) };
+      }) as [{ before: number; after: number }, { before: number; after: number }];
+      const lead = Math.abs(parts[0].after - parts[1].after) > 1 ? Number(parts[1].after > parts[0].after) : Number(parts[1].before < parts[0].before);
+      const gap = parts[1 - lead]!.before - parts[lead]!.before - STEP_APART;
+      waits[lead] = clamp(gap / pace, 0, LET_CATCH_UP);
+      waits[1 - lead] = Math.max(0, -gap / pace);
+    }
     who.forEach((w, k) => {
       w.speed = pace;
-      w.wait = k === ahead ? clamp(gap / pace, 0, LET_CATCH_UP) : Math.max(0, -gap / pace);
+      w.wait = waits[k]!;
       stroll(w, ways[k]!, then);
     });
   }
@@ -682,8 +717,8 @@ export function createHall(seed: number, stage: Stage): Hall {
   const atCounter = (): Point => [random.between(DESK.x + 4, DESK.x + DESK.w - 4), COUNTER_Y];
   /** Places at the counter next to each other. */
   function sideBySide(who: readonly Walker[]): Point[] {
-    const x = random.between(DESK.x + 4, DESK.x + DESK.w - 10);
-    return who.map((_, k) => [x + k * 6, COUNTER_Y]);
+    const x = random.between(DESK.x + 4, DESK.x + DESK.w - 13);
+    return who.map((_, k) => [x + k * 9, COUNTER_Y]);
   }
   const courtOf = (w: Walker) => fixtures.find((f) => f.teams.includes(w.team!))?.court ?? undefined;
 
@@ -704,9 +739,10 @@ export function createHall(seed: number, stage: Stage): Hall {
   function newArrival(): void {
     const shirt = newColour();
     const team: Team | null = random.next() < PAIRS ? { shirt, missing: null } : null;
-    const y = random.between(ENTRANCE.top + 4, ENTRANCE.bottom - 9);
-    const who = Array.from({ length: team ? 2 : 1 }, (_, k) => addPlayer([DOOR[0] - k * 3, y + k * 5], { shirt, team }));
-    const to = sideBySide(who);
+    const y = random.between(ENTRANCE.top + 4, ENTRANCE.bottom - 12);
+    const who = Array.from({ length: team ? 2 : 1 }, (_, k) => addPlayer([DOOR[0] - k * 6, y + k * 8], { shirt, team }));
+    // Whoever is in front goes to the place further along.
+    const to = sideBySide(who).reverse();
     const dealtWith = whenAll(who, () => seatPlayers(who));
     const there = whenAll(who, () => {
       for (const w of who) {
@@ -1201,7 +1237,7 @@ export function createHall(seed: number, stage: Stage): Hall {
       if (cheer.t >= 0.05) continue;
       for (const p of crowd) {
         // The stand on that court's side, level with it.
-        const near = p.state === "in" && p.face === (cheer.court.col === 0 ? 0 : 2) && Math.abs(p.y - cheer.court.y - COURT_MIDDLE) < 46;
+        const near = (p.state === "in" || (p.state === "front" && p.way.length === 0)) && p.face === (cheer.court.col === 0 ? 0 : 2) && Math.abs(p.y - cheer.court.y - COURT_MIDDLE) < 46;
         if (near && random.next() < cheer.share) rise(p, random.between(0.4, 0.9));
       }
     }
@@ -1244,6 +1280,62 @@ export function createHall(seed: number, stage: Stage): Hall {
   /** The whole way from the back of the stand: down the stairway, then along the row. */
   const walkTo = (p: Spectator) => Math.abs(alongRow(p)) + Math.max(12, BACK_OF_STAND - p.depth);
 
+  /** On the way to the front, or back: along their row, by the stairway, and along another. */
+  function stepToFront(p: Spectator, dt: number): void {
+    let stride = p.speed * HURRY * dt;
+    while (p.way.length > 0 && stride > 0) {
+      const [x, y] = p.way[0]!;
+      const left = Math.hypot(x - p.at![0], y - p.at![1]);
+      if (left <= stride) {
+        p.at = [x, y];
+        p.way.shift();
+        stride -= left;
+      } else {
+        p.at = [p.at![0] + ((x - p.at![0]) / left) * stride, p.at![1] + ((y - p.at![1]) / left) * stride];
+        stride = 0;
+      }
+    }
+    if (p.way.length > 0 || !p.returning) return;
+    p.at = null;
+    p.returning = false;
+    p.state = "in";
+    p.up = 0;
+    moves.push(p);
+    onTheMove.delete(p);
+  }
+
+  /** A close finish on a court: those further back beside it come down and fill the front rows, the stairs too. */
+  function crowdToFront(c: Court): void {
+    const face = c.col === 0 ? 0 : 2;
+    const [top, bottom] = [c.cellY - 5, c.cellY + CELL_H + 5];
+    const beside = (y: number) => y >= top && y <= bottom;
+    const free: { depth: number; y: number }[] = [
+      ...spareSeats.filter((s) => s.face === face && s.row < FRONT_ROWS && beside(s.y)),
+      ...stairsBeside(top, bottom).flatMap((stair) => Array.from({ length: FRONT_ROWS }, (_, row) => ({ depth: (row + 0.5) * STAND_ROW, y: stairHeight(stair) }))),
+    ].sort((a, b) => a.depth - b.depth);
+    const behind = crowd.filter((p) => p.state === "in" && p.face === face && p.row >= FRONT_ROWS && beside(p.y) && !inEntrance(p.x, p.y)).sort((a, b) => a.row - b.row);
+    free.slice(0, behind.length).forEach((place, k) => {
+      const p = behind[k]!;
+      const stairs = stairHeight(p.stair);
+      const x = standX(face, place.depth);
+      moves.push(p);
+      standing.delete(p);
+      onTheMove.add(p);
+      Object.assign(p, { state: "front", up: 0, at: [p.x, p.y], returning: false, way: [[p.x, stairs], [x, stairs], [x, place.y]] });
+    });
+  }
+
+  /** And back to their own seats. */
+  function crowdBack(): void {
+    for (const p of onTheMove) {
+      if (p.state !== "front" || p.returning) continue;
+      const stairs = stairHeight(p.stair);
+      p.returning = true;
+      p.up = 0;
+      p.way = [[p.at![0], stairs], [p.x, stairs], [p.x, p.y]];
+    }
+  }
+
   function stepAudience(dt: number): void {
     if (audience.rate !== 0) {
       audience.due += (Math.abs(audience.rate) / 100) * crowd.length * dt;
@@ -1270,6 +1362,10 @@ export function createHall(seed: number, stage: Stage): Hall {
       }
     }
     for (const p of onTheMove) {
+      if (p.state === "front") {
+        stepToFront(p, dt);
+        continue;
+      }
       p.away += (p.state === "coming" ? -1 : 1) * p.speed * dt;
       if (p.state === "coming" && p.away <= 0) {
         p.state = "in";
@@ -1388,16 +1484,21 @@ export function createHall(seed: number, stage: Stage): Hall {
   for (const x of INNER_LANES) roam(addWalker({ kind: "referee", x, y: TOP_AISLE, shirt: "muted" }));
 
   const crowd: (Spectator & { turn: number })[] = [];
+  /** Seats that stay empty, but for a close finish. */
+  const spareSeats: StandSeat[] = [];
   const onTheMove = new Set<Spectator>();
   let moves: Spectator[] = [];
   /** Those on their feet. */
   const standing = new Set<Spectator>();
   const audience = { here: 0, rate: 0, until: 0, due: 0 };
   for (const seat of STAND_SEATS) {
-    if (random.next() >= 0.72) continue;
+    if (random.next() >= 0.72) {
+      spareSeats.push(seat);
+      continue;
+    }
     // When the wave gets to them, as how far it has run: down the left, then up the right.
     const turn = (seat.face === 0 ? seat.y - TOP_WALL : BOTTOM_WALL - TOP_WALL + BOTTOM_WALL - seat.y) + random.between(-WAVE_RAGGED, WAVE_RAGGED);
-    crowd.push({ ...seat, shirt: random.pick(CROWD_SHIRTS), phase: random.next() * 6, up: 0, state: "out", away: 0, speed: random.between(...STAND_PACE), turn });
+    crowd.push({ ...seat, shirt: random.pick(CROWD_SHIRTS), phase: random.next() * 6, up: 0, state: "out", at: null, way: [], returning: false, away: 0, speed: random.between(...STAND_PACE), turn });
   }
   const round = [...crowd].sort((a, b) => a.turn - b.turn);
   for (let i = crowd.length - 1; i > 0; i--) {
@@ -1425,6 +1526,8 @@ export function createHall(seed: number, stage: Stage): Hall {
       notice.text = text;
       notice.left = seconds;
     },
+    crowdToFront,
+    crowdBack,
     isBooked: (w) => fixtures.some((f) => f.teams.includes(w.team!)),
   });
 

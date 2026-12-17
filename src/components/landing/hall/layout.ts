@@ -128,6 +128,9 @@ const STAIR_CLEAR = 6;
 
 export const stairHeight = (stair: number): number => STAIRS[stair]!;
 
+/** Which of the stairways are beside a stretch of the hall. */
+export const stairsBeside = (top: number, bottom: number): readonly number[] => STAIRS.flatMap((y, k) => (y >= top && y <= bottom ? [k] : []));
+
 /** A point of a stand, so far back from the floor. */
 export const standX = (face: Face, depth: number): number => (face === 0 ? STAND_W - depth : RIGHT_STAND + depth);
 

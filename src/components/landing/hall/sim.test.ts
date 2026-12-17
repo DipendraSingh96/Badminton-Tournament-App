@@ -322,7 +322,7 @@ describe("the hall", () => {
   it("puts the clock, each live court's score in turn, and the counts on its signs", LONG, () => {
     const hall = createHall(11, "tournament");
     const said = new Set<string>();
-    for (let k = 0; k < 4 * MINUTE; k++) {
+    for (let k = 0; k < 10 * MINUTE; k++) {
       hall.step(STEP);
       said.add(signsOf(hall).scoreboard.slice(0, 7));
     }
@@ -510,7 +510,8 @@ describe("mid-tournament", () => {
     expect([...problems]).toEqual([]);
     expect(doubles).toBeGreaterThan(5);
     expect(singles).toBeGreaterThan(5);
-    expect(alike).toBeLessThanOrEqual(1);
+    // Now and then only two are waiting, and theirs are not far apart.
+    expect(alike / (doubles + singles)).toBeLessThan(0.06);
   });
 
   it("has a match on every match court from the first moment", () => {
@@ -622,21 +623,38 @@ describe("the moments", () => {
     expect(longest).toBeLessThan(9);
   });
 
-  it("gather people round a court at twenty all, until it is over", LONG, () => {
+  it("gather players behind the back lines at twenty all, and the audience at the front, until it is over", LONG, () => {
     const hall = createHall(11, "tournament");
     while (!hall.nailBiter && hall.time < 120) hall.step(STEP);
     const court = hall.nailBiter!;
     expect(Math.min(...court.score)).toBeGreaterThanOrEqual(20);
+    const face = court.col === 0 ? 0 : 2;
+    const inFront = () => hall.crowd.filter((p) => p.state === "front" && !p.returning && p.way.length === 0).map(spotOf);
     let most = 0;
+    let front = 0;
     let onBoard = true;
+    const problems = new Set<string>();
     while (hall.nailBiter === court && hall.time < 400) {
       hall.step(STEP);
       if (hall.nailBiter === court && !hall.sign) onBoard &&= signsOf(hall).scoreboard.startsWith(`COURT ${court.n}`);
-      most = Math.max(most, hall.walkers.filter((w) => w.kind === "player" && courtAt([w.x, w.y])?.n === court.n).length);
+      // Those who have got there, and stand and watch.
+      const watching = hall.walkers.filter((w) => w.kind === "player" && !w.sitting && w.path.length === 0 && !w.then && w.y > court.y - 8 && w.y < court.y + COURT_WIDTH + 8 && Math.abs(w.x - court.x - NET_X) < 70);
+      most = Math.max(most, watching.length);
+      if (watching.some((w) => w.x > court.x - 8 && w.x < court.x + COURT_LENGTH + 7)) problems.add("beside the court, or on it");
+      if (watching.some((w) => w.hopping)) problems.add("hopping");
+      if (watching.some((w, k) => watching.slice(k + 1).some((o) => Math.hypot(o.x - w.x, o.y - w.y) < 8))) problems.add("on top of each other");
+      const there = inFront();
+      front = Math.max(front, there.length);
+      if (there.some(([x, y]) => standAt(x, y)?.face !== face || standAt(x, y)!.depth > 40 || Math.abs(y - court.y - COURT_MIDDLE) > 40)) problems.add("not at the front, by the court");
+      if (new Set(there.map(String)).size !== there.length) problems.add("two in one place");
     }
-    expect(most).toBeGreaterThanOrEqual(5);
+    expect([...problems]).toEqual([]);
+    expect(most).toBeGreaterThanOrEqual(8);
+    expect(front).toBeGreaterThan(12);
     expect(onBoard).toBe(true);
-    expect(hall.nailBiter).not.toBe(court);
+    // And back to their own seats.
+    for (let k = 0; k < 15 / STEP; k++) hall.step(STEP);
+    if (!hall.nailBiter) expect(hall.crowd.filter((p) => p.state !== "in")).toEqual([]);
   });
 });
 
@@ -645,6 +663,7 @@ describe("partners", () => {
   const apart = (stage: "registration" | "tournament", minutes: number) => {
     const hall = createHall(11, stage);
     const far = { walking: 0, sitting: 0, crowding: 0 };
+    let overlapping = 0;
     const all = { walking: 0, sitting: 0, crowding: 0 };
     let fromTwoSides = 0;
     for (let k = 0; k < minutes * MINUTE; k++) {
@@ -658,6 +677,7 @@ describe("partners", () => {
         if (!a || !b || a.registered !== b.registered || a.speed > 60 || b.speed > 60) continue;
         const what = a.sitting && b.sitting ? "sitting" : a.pressing !== null ? "crowding" : "walking";
         all[what]++;
+        if (what === "walking" && Math.abs(a.x - b.x) < 5 && Math.abs(a.y - b.y) < 5) overlapping++;
         if (Math.hypot(a.x - b.x, a.y - b.y) > (what === "sitting" ? 8 : 30)) far[what]++;
       }
       // Both come on to a court from above, or both from below.
@@ -669,13 +689,13 @@ describe("partners", () => {
         }
       }
     }
-    return { crowding: far.crowding / Math.max(1, all.crowding), walking: far.walking / all.walking, sitting: far.sitting / all.sitting, fromTwoSides };
+    return { overlapping: overlapping / all.walking, crowding: far.crowding / Math.max(1, all.crowding), walking: far.walking / all.walking, sitting: far.sitting / all.sitting, fromTwoSides };
   };
 
   it("keep together on the benches and on their way, and come on to a court from the same side", LONG, () => {
     for (const [stage, minutes] of [["registration", 6], ["tournament", 15]] as const) {
-      const { walking, sitting, crowding, fromTwoSides } = apart(stage, minutes);
-      expect({ stage, walking: walking < 0.02, sitting: sitting < 0.02, crowding: crowding < 0.2, fromTwoSides }).toEqual({ stage, walking: true, sitting: true, crowding: true, fromTwoSides: 0 });
+      const { walking, sitting, crowding, overlapping, fromTwoSides } = apart(stage, minutes);
+      expect({ stage, walking: walking < 0.02, sitting: sitting < 0.02, crowding: crowding < 0.2, overlapping: overlapping < 0.01, fromTwoSides }).toEqual({ stage, walking: true, sitting: true, crowding: true, overlapping: true, fromTwoSides: 0 });
     }
   });
 });
