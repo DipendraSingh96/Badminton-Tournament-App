@@ -172,7 +172,7 @@ describe("how players move through the hall", () => {
           else if (before.get(court.n)!.players !== c.called.length) problems.push("only some of those warming up");
           else warmed.set(k, before.get(court.n)!.warmedUp);
         }
-        if (c.called.length !== 2 && c.called.length !== 4) problems.push(`${c.called.length} called`);
+        if (c.called.length !== 4) problems.push(`${c.called.length} called`);
       }
       called = new Map(hall.courts.filter((c) => c.state === "arriving").map((c) => [c.n, c.called]));
       sitting = new Set(hall.walkers.filter((w) => w.sitting));
@@ -326,7 +326,7 @@ describe("the hall", () => {
       hall.step(STEP);
       said.add(signsOf(hall).scoreboard.slice(0, 7));
     }
-    expect(signsOf(createHall(11, "tournament"))).toMatchObject({ clock: "SAT 10:12", counts: "8 LIVE 14 WAITING" });
+    expect(signsOf(createHall(11, "tournament"))).toMatchObject({ clock: "SAT 10:12", counts: "8 LIVE 20 WAITING" });
     for (let n = 1; n <= MATCH_COURTS; n++) expect(said).toContain(`COURT ${n}`);
   });
 });
@@ -537,7 +537,8 @@ describe("mid-tournament", () => {
     }
     expect([...problems]).toEqual([]);
     expect(doubles).toBeGreaterThan(5);
-    expect(singles).toBeGreaterThan(5);
+    // Nobody plays singles, not even to warm up.
+    expect(singles).toBe(0);
     // Now and then only two are waiting, and theirs are not far apart.
     expect(alike / (doubles + singles)).toBeLessThan(0.1);
   });
@@ -961,7 +962,7 @@ describe("a serve", () => {
           if (c.state !== "flight" || was !== "serve") return;
           const f = c.flight!;
           serves++;
-          doubles.add(c.doubles);
+          doubles.add(c.players.length === 4);
           const { hitter, receiver } = f;
           const even = c.score[hitter.side] % 2 === 0;
           /** The half of the court that is on someone's right: lower for those on the left of the net, upper for the others. */
@@ -977,7 +978,7 @@ describe("a serve", () => {
     }
     expect([...wrong]).toEqual([]);
     expect(serves).toBeGreaterThan(400);
-    expect(doubles.size).toBe(2);
+    expect([...doubles]).toEqual([true]);
   });
 });
 

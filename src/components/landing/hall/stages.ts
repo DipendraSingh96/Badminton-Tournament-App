@@ -219,7 +219,7 @@ function registration(kit: Kit): void {
 function tournament(kit: Kit): void {
   kit.audience(1);
   kit.fillCourts();
-  kit.fillSeats(14);
+  kit.fillSeats(10);
 }
 
 export const openStage: Readonly<Record<Stage, (kit: Kit) => void>> = { registration, tournament, finals, awards };
