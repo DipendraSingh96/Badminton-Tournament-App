@@ -6,6 +6,9 @@ export type Shirt = "foreground" | "green" | "knockout" | "muted" | "inset";
 /** Which way someone faces: 0 right, 1 down, 2 left, 3 up. */
 export type Direction = 0 | 1 | 2 | 3;
 
+/** A place with a prize. */
+export type Place = 1 | 2 | 3;
+
 export function pixel(c: CanvasRenderingContext2D, x: number, y: number, colour: string): void {
   c.fillStyle = colour;
   c.fillRect(x, y, 1, 1);
@@ -19,6 +22,10 @@ export interface PersonLook {
   step?: number;
   /** Carrying a tube of shuttles. */
   tube?: boolean;
+  /** Holding a prize out in front: a cup, or a medal for second and third. */
+  prize?: Place | null;
+  /** Both arms out, handing something over. */
+  giving?: boolean;
 }
 
 type Offset = readonly [number, number];
@@ -63,13 +70,29 @@ export function drawPerson(c: CanvasRenderingContext2D, colours: Palette, atX: n
     dot(1, 3, colours.foreground);
     dot(2, 3, colours.foreground);
   }
+  if (look.giving || look.prize) {
+    dot(2, -1, shirt);
+    dot(2, 1, shirt);
+  }
+  if (look.prize) {
+    const metal = look.prize === 1 ? colours.accent : look.prize === 2 ? colours.knockout : colours.bronze;
+    for (let v = -1; v <= 1; v++) dot(3, v, metal);
+    if (look.prize === 1) {
+      dot(4, -1, metal);
+      dot(4, 0, metal);
+      dot(4, 1, metal);
+      dot(2, 0, metal);
+    }
+  }
 }
 
 export interface Spectator {
   x: number;
   y: number;
-  /** Facing the courts: right from the left stand, left from the right one. */
-  face: 0 | 2;
+  /** Facing the courts: right from the left stand, left from the right one, up from the bottom. */
+  face: 0 | 2 | 3;
+  /** Which row of the stand, for the colour behind them. */
+  row: number;
   shirt: Shirt;
   /** Where they are in their own fidgeting. */
   phase: number;
@@ -77,10 +100,36 @@ export interface Spectator {
   up: number;
 }
 
-/** Someone in the stands: a lean forward now and then, and on their feet with arms out while cheering. */
-export function drawSpectator(c: CanvasRenderingContext2D, colours: Palette, p: Spectator, time: number): void {
-  const up = p.up > 0 ? 1 : 0;
-  const lean = Math.sin(time * 2 + p.phase) > 0.96 ? 1 : 0;
+export const standColour = (colours: Palette, row: number): string => (row % 2 ? colours.card : colours.inset);
+
+/** Now and then someone leans forward. */
+const leaning = (p: Spectator, time: number): boolean => Math.sin(time * 2 + p.phase) > 0.96;
+
+/** On their feet or leaning: to be drawn again, over the picture of everyone sitting still. */
+export const stirring = (p: Spectator, time: number): boolean => p.up > 0 || leaning(p, time);
+
+/** Takes someone sitting still out of the picture, so they can be drawn moving. */
+export function clearSeat(c: CanvasRenderingContext2D, colours: Palette, p: Spectator): void {
+  c.fillStyle = standColour(colours, p.row);
+  if (p.face === 3) c.fillRect(p.x - 1, p.y - 1, 3, 2);
+  else c.fillRect(p.face === 0 ? p.x - 1 : p.x, p.y - 1, 2, 3);
+}
+
+/** Someone in the stands: sitting still, leaning forward, or on their feet with arms out. No time given: sitting still. */
+export function drawSpectator(c: CanvasRenderingContext2D, colours: Palette, p: Spectator, time: number | null): void {
+  const up = time !== null && p.up > 0 ? 1 : 0;
+  const lean = time !== null && leaning(p, time) ? 1 : 0;
+  if (p.face === 3) {
+    const y = p.y - up - lean;
+    c.fillStyle = colours[p.shirt];
+    c.fillRect(p.x - 1, y - 1, 3, 2);
+    pixel(c, p.x, y - 1, colours.accentForeground);
+    if (up) {
+      pixel(c, p.x - 2, y - 2, colours[p.shirt]);
+      pixel(c, p.x + 2, y - 2, colours[p.shirt]);
+    }
+    return;
+  }
   const forward = p.face === 0 ? 1 : -1;
   const x = p.x + forward * (up + lean);
   const shirt = colours[p.shirt];

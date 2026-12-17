@@ -1,25 +1,18 @@
-/* The landing page's hall: its framed panel, the caption under it, and the
-   button that stops it. Colours are the app's tokens; the page sets the dark theme. */
+/* The landing page's hall, and the buttons that work it. It is the page's
+   background: no frame, the full height of the window, fading into the page
+   on both sides. Colours are the app's tokens; the page sets the dark theme. */
 
-.hall-wrap {
-  display: grid;
-  gap: 10px;
-  min-width: 0;
-}
-
-.hall-panel {
-  position: relative;
-  width: 100%;
-  /* From under the page's top bar to the bottom of the window, with room for the caption. */
-  height: calc(100svh - 162px);
-  min-height: 560px;
-  max-height: 1100px;
-  justify-self: center;
-  border: 1px solid var(--border);
-  border-radius: 14px;
+.hall-scene {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  /* From the end of the text's column (see .landing-split) to the edge of the window. */
+  left: calc(50% - min(50%, 740px) + min(40%, 592px));
   overflow: hidden;
-  background: var(--background);
-  animation: hall-rise 0.9s 0.3s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  -webkit-mask-image: linear-gradient(to right, transparent, black 24%, black 76%, transparent);
+  mask-image: linear-gradient(to right, transparent, black 24%, black 76%, transparent);
+  animation: hall-appear 0.9s 0.2s both;
 }
 
 .hall-canvas {
@@ -29,84 +22,79 @@
   width: 100%;
   height: 100%;
   image-rendering: pixelated;
+  /* From one stage to another: out, then in (FADE_MS in HallScene.tsx). */
+  transition: opacity 0.15s;
 }
 
-.hall-caption {
+.hall-canvas[data-changing] {
+  opacity: 0;
+}
+
+.hall-stages {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 4px;
-  font: 600 13px/1.4 var(--font-display);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--muted-foreground);
-  pointer-events: none;
+  gap: 8px;
 }
 
-.hall-caption em {
-  font-style: normal;
-  color: var(--foreground);
-}
-
-.hall-caption i {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-right: 8px;
-  border-radius: 50%;
-  background: var(--primary);
-  vertical-align: 1px;
-  animation: hall-blink 1.6s steps(2) infinite;
-}
-
-.hall-pause {
-  padding: 10px 14px;
+/* Secondary: a quiet fill and a hairline, so the page has one yellow button. Solid, as the hall runs behind. */
+.hall-button {
+  padding: 12px 16px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: transparent;
+  background: var(--card);
   color: var(--foreground);
-  font: 500 14px/1 var(--font-body);
+  font: 500 15px/1 var(--font-body);
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
 }
 
-.hall-pause:hover {
+.hall-button:hover {
   border-color: var(--foreground);
 }
 
-.hall-pause:focus-visible {
+.hall-stages .hall-button[aria-pressed="true"] {
+  border-color: var(--foreground);
+  background: var(--secondary);
+  font-weight: 600;
+}
+
+.hall-button:focus-visible {
   outline: 3px solid var(--foreground);
   outline-offset: 3px;
 }
 
-@keyframes hall-rise {
+@keyframes hall-appear {
   from {
     opacity: 0;
-    transform: translateY(18px);
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 
-@keyframes hall-blink {
-  50% {
-    opacity: 0.2;
-  }
-}
-
+/* Under the text on a narrow screen, from edge to edge. */
 @media (max-width: 960px) {
-  .hall-panel {
-    height: min(72svh, 460px);
-    min-height: 400px;
+  .hall-scene {
+    position: relative;
+    inset: auto;
+    height: min(88svh, 620px);
+    margin-bottom: 24px;
+    -webkit-mask-image: linear-gradient(to right, transparent, black 9%, black 91%, transparent), linear-gradient(to bottom, transparent, black 6%, black 90%, transparent);
+    mask-image: linear-gradient(to right, transparent, black 9%, black 91%, transparent), linear-gradient(to bottom, transparent, black 6%, black 90%, transparent);
+    -webkit-mask-composite: source-in;
+    mask-composite: intersect;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hall-panel,
-  .hall-caption i {
+  .hall-scene {
     animation: none;
+  }
+  .hall-canvas,
+  .hall-button {
+    transition: none;
   }
 }

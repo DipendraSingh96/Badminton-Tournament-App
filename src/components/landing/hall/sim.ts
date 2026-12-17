@@ -1,31 +1,33 @@
 import {
+  ABOVE,
+  BELOW,
+  BENCHES,
   BOARD,
-  CALL_AREA,
+  BOTTOM_STAND,
+  CELL_H,
+  COUNTER_Y,
   COURT_PLACES,
   COURT_WIDTH,
   CROSS_AISLES,
-  CROSSINGS,
   DESK,
   DOOR,
+  ENTRANCE,
+  HALL_H,
   INNER_LANES,
-  MAIN_AISLE,
-  MATCH_COURTS,
-  MIDDLE_X,
+  LEFT_WALL,
   NET_X,
   OUTER_LANES,
-  OVERRUN,
-  HALL_H,
   RIGHT_STAND,
-  SEATS_PER_SIDE,
+  RIGHT_WALL,
   STAND_ROW,
   STAND_ROWS,
-  CELL_H,
+  TOP_AISLE,
   courtAt,
-  inMiddle,
   type CourtPlace,
   type Point,
 } from "./layout";
-import type { Direction, Shirt, Spectator } from "./sprites";
+import { openStage, type Stage } from "./stages";
+import type { Direction, Place, Shirt, Spectator } from "./sprites";
 
 // The tournament going on in the landing page's hall. It is a picture that
 // moves, not the app's tournament engine: nothing here is read by a plan. All
@@ -44,12 +46,14 @@ const WARM_UP_TEMPO = 0.6;
 /** Seconds of warming up before anyone is called to a match. */
 const WARM_UP_LEAST = 10;
 /** How fast the wave goes round the stands, in pixels a second, and how much of them is up at once. */
-const WAVE_SPEED = 275;
+const WAVE_SPEED = 340;
 const WAVE_REACH = 10;
 /** No more arrivals once this many players are about (those on court aside). */
-const MAX_WAITING_PLAYERS = 13;
-/** Saturday, 10:12, when the page opens. */
-const OPENING_MINUTE = 10 * 60 + 12;
+const MAX_WAITING_PLAYERS = 22;
+/** Saturday: registration at half past eight, play in full swing at twelve minutes past ten, awards at five. */
+const OPENING_MINUTE: Readonly<Record<Stage, number>> = { registration: 8 * 60 + 30, tournament: 10 * 60 + 12, awards: 17 * 60 };
+/** Seconds each court stays on the scoreboard. */
+const SCOREBOARD_TURN = 3;
 const SHIRTS: readonly Shirt[] = ["foreground", "green", "knockout"];
 const CROWD_SHIRTS: readonly Shirt[] = ["foreground", "green", "knockout", "muted", "inset"];
 
@@ -84,50 +88,55 @@ function seededRandom(seed: number): Random {
 
 /* ---------- getting about ---------- */
 
-/** Where someone joins the aisles: the aisle's height, the lane to take from there, and whether they are coming off a court. */
+/** Where someone joins the aisles: at what height, by which lanes, and from what they come. */
 interface Junction {
   y: number;
-  lane: 0 | 1 | null;
-  court: CourtPlace | null;
+  /** Empty for the top of the hall, which is open from side to side. */
+  lanes: readonly number[];
 }
 
 function junctionOf(p: Point): Junction {
   const court = courtAt(p);
   if (court) {
     const above = p[1] < court.cellY + CELL_H / 2;
-    return { y: CROSS_AISLES[court.row + (above ? 0 : 1)]!, lane: court.col, court };
+    return { y: CROSS_AISLES[court.row + (above ? 0 : 1)]!, lanes: [OUTER_LANES[court.col], INNER_LANES[court.col]] };
   }
-  // In the call area, straight out to the lane on that side; anywhere else is off the main aisle.
-  if (inMiddle(p)) return { y: p[1], lane: p[0] < MIDDLE_X ? 0 : 1, court: null };
-  return { y: MAIN_AISLE, lane: null, court: null };
+  const bench = BENCHES.find((b) => b.seatX === p[0] && b.seatsY.includes(p[1]));
+  if (bench) return { y: p[1], lanes: [bench.lane] };
+  return { y: TOP_AISLE, lanes: [] };
 }
 
+const lengthOf = (points: readonly Point[]): number => points.slice(1).reduce((sum, p, i) => sum + Math.abs(p[0] - points[i]![0]) + Math.abs(p[1] - points[i]![1]), 0);
+
 /**
- * The way from one place to another, along the aisles: out to the nearest
- * one, round by the lanes beside the courts, and straight in. The only courts
- * it enters are the ones it starts and ends on, and it goes round the benches.
+ * The shortest way from one place to another along the aisles: out to the
+ * nearest one, round by the lanes beside the courts, and straight in. The only
+ * courts it enters are the ones it starts and ends on, and it goes round the
+ * benches.
  */
 export function route(from: Point, to: Point): Point[] {
   const a = junctionOf(from);
   const b = junctionOf(to);
-  const points: Point[] = [[from[0], a.y]];
-  if (a.lane !== null && a.lane === b.lane) {
-    // Between two courts on the same side, past the stand; otherwise by the middle.
-    const x = (a.court && b.court ? OUTER_LANES : INNER_LANES)[a.lane];
-    points.push([x, a.y], [x, b.y]);
-  } else {
-    const length = (y: number) => Math.abs(a.y - y) + Math.abs(y - b.y);
-    const crossing = a.lane === null || b.lane === null ? MAIN_AISLE : CROSSINGS.reduce((best, y) => (length(y) < length(best) ? y : best));
-    if (a.lane !== null) points.push([INNER_LANES[a.lane], a.y], [INNER_LANES[a.lane], crossing]);
-    if (b.lane !== null) points.push([INNER_LANES[b.lane], crossing], [INNER_LANES[b.lane], b.y]);
+  const ways: Point[][] = [];
+  const out: Point = [from[0], a.y];
+  const back: Point[] = [[to[0], b.y], to];
+  if (a.lanes.length === 0 && b.lanes.length === 0) return [out, ...back];
+  if (a.lanes.length === 0) for (const lane of b.lanes) ways.push([out, [lane, a.y], [lane, b.y], ...back]);
+  else if (b.lanes.length === 0) for (const lane of a.lanes) ways.push([out, [lane, a.y], [lane, b.y], ...back]);
+  else {
+    for (const first of a.lanes) {
+      for (const last of b.lanes) {
+        if (first === last) ways.push([out, [first, a.y], [first, b.y], ...back]);
+        else for (const y of CROSS_AISLES) ways.push([out, [first, a.y], [first, y], [last, y], [last, b.y], ...back]);
+      }
+    }
   }
-  points.push([to[0], b.y], to);
-  return points;
+  return ways.reduce((best, way) => (lengthOf([from, ...way]) < lengthOf([from, ...best]) ? way : best));
 }
 
-/** Someone on their feet: a player off court, a referee doing the rounds, a volunteer with shuttles. */
+/** Someone on their feet: a player off court, a referee doing the rounds, a volunteer with shuttles, a presenter at the awards. */
 export interface Walker {
-  kind: "player" | "referee" | "volunteer";
+  kind: "player" | "referee" | "volunteer" | "presenter";
   x: number;
   y: number;
   shirt: Shirt;
@@ -144,13 +153,21 @@ export interface Walker {
   sitting: boolean;
   /** When they sat down: whoever has waited longest is called first. */
   since: number;
+  /** Has been to the control desk. */
+  registered: boolean;
+  /** Out of the tournament: on a bench for a breather, not waiting for a match. */
+  resting: boolean;
   /** Has reached the court they were called to. */
   arrived: boolean;
+  /** The place they have a prize for. */
+  prize: Place | null;
+  /** Seconds of handing something over left. */
+  giving: number;
   tube: boolean;
   gone: boolean;
 }
 
-/* ---------- call area ---------- */
+/* ---------- benches ---------- */
 
 export interface Seat {
   x: number;
@@ -159,16 +176,15 @@ export interface Seat {
   who: Walker | null;
 }
 
-/** Two columns of seats, back to back with the benches between them. */
 export function createSeats(): Seat[] {
-  const column = (x: number, dir: Direction): Seat[] => Array.from({ length: SEATS_PER_SIDE }, (_, k) => ({ x, y: CALL_AREA.top + k * CALL_AREA.spacing, dir, who: null }));
-  return [...column(CALL_AREA.seatsX[0], 2), ...column(CALL_AREA.seatsX[1], 0)];
+  return BENCHES.flatMap((b) => b.seatsY.map((y): Seat => ({ x: b.seatX, y, dir: b.facing, who: null })));
 }
 
-/** Gives someone the first free seat; null when every seat is taken. */
-export function takeSeat(seats: readonly Seat[], who: Walker): Seat | null {
-  const seat = seats.find((s) => !s.who);
-  if (!seat) return null;
+/** Gives someone a free seat, the first unless told how to choose; null when every seat is taken. */
+export function takeSeat(seats: readonly Seat[], who: Walker, choose: (free: readonly Seat[]) => Seat = (free) => free[0]!): Seat | null {
+  const free = seats.filter((s) => !s.who);
+  if (free.length === 0) return null;
+  const seat = choose(free);
   seat.who = who;
   who.seat = seat;
   return seat;
@@ -236,6 +252,12 @@ export interface Court extends CourtPlace {
   rally: number;
   /** A warm-up court: how long its players have been at it, in seconds. */
   warmedUp: number;
+  /** A match court that hasn't had a match today: its first players come straight from the benches. */
+  fresh: boolean;
+  /** Seconds of knocking up left before that first match. */
+  knockUp: number;
+  /** Its umpire is in the chair. */
+  umpire: boolean;
   winner: Side | null;
   /** Players on their way to it. */
   called: Walker[];
@@ -272,7 +294,32 @@ export interface DeskStaff {
   look: number;
 }
 
+/** What a stage works the hall with. */
+export interface Kit {
+  random: Random;
+  courts: readonly Court[];
+  addPlayer: (at: Point, look?: Partial<Walker>) => Walker;
+  /** Walks someone straight from point to point, not by the aisles. */
+  stroll: (w: Walker, path: readonly Point[], then: (w: Walker) => void) => void;
+  /** Deals with someone at the desk, then sends them to a bench. */
+  register: (w: Walker) => void;
+  after: (seconds: number, run: () => void) => void;
+  holdArrivals: (seconds: number) => void;
+  /** Puts something on the scoreboard in place of the courts' scores. */
+  sign: (text: string | null) => void;
+  /** Every match court part-way through a match, and the warm-up courts in use. */
+  fillCourts: () => void;
+  fillSeats: (people: number) => void;
+  /** No more play, and nobody else comes in. */
+  close: () => void;
+  /** The presenters hand something over. */
+  handOver: () => void;
+  /** Gets about this share of the whole audience on its feet. */
+  applaud: (share: number) => void;
+}
+
 export interface Hall {
+  readonly stage: Stage;
   readonly courts: readonly Court[];
   readonly walkers: readonly Walker[];
   readonly seats: readonly Seat[];
@@ -285,12 +332,16 @@ export interface Hall {
   readonly clock: number;
   /** When the last wave set off, in seconds since the start; null before the first. */
   readonly lastWave: number | null;
+  /** What the scoreboard says in place of scores. */
+  readonly sign: string | null;
+  /** A match is being played (or has been): registration has turned into the tournament. */
+  readonly playing: boolean;
   /** The court just called, while it flashes. */
   readonly calling: { court: Court | null; left: number };
   step: (dt: number) => void;
 }
 
-export function createHall(seed: number): Hall {
+export function createHall(seed: number, stage: Stage): Hall {
   const random = seededRandom(seed);
   const walkers: Walker[] = [];
   const seats = createSeats();
@@ -298,7 +349,10 @@ export function createHall(seed: number): Hall {
   const timers: { left: number; run: () => void }[] = [];
   const calling: { court: Court | null; left: number } = { court: null, left: 0 };
   let time = 0;
-  let clock = OPENING_MINUTE;
+  let clock = OPENING_MINUTE[stage];
+  let open = true;
+  let playing = stage === "tournament";
+  let sign: string | null = null;
   let nextArrival = 2;
   let nextCourier = 3;
   let nextWave = 2;
@@ -317,6 +371,9 @@ export function createHall(seed: number): Hall {
     flight: null,
     rally: 0,
     warmedUp: 0,
+    fresh: false,
+    knockUp: 0,
+    umpire: !place.warmUp && stage === "tournament",
     winner: null,
     called: [],
   }));
@@ -334,7 +391,11 @@ export function createHall(seed: number): Hall {
       seat: null,
       sitting: false,
       since: 0,
+      registered: false,
+      resting: false,
       arrived: false,
+      prize: null,
+      giving: 0,
       tube: false,
       gone: false,
       ...who,
@@ -343,10 +404,16 @@ export function createHall(seed: number): Hall {
     return w;
   }
 
-  function go(w: Walker, to: Point, then: (w: Walker) => void): void {
-    w.path = route([w.x, w.y], to);
+  function stroll(w: Walker, path: readonly Point[], then: (w: Walker) => void): void {
+    w.path = [...path];
     w.then = then;
   }
+
+  const go = (w: Walker, to: Point, then: (w: Walker) => void) => stroll(w, route([w.x, w.y], to), then);
+
+  const after = (seconds: number, run: () => void) => {
+    timers.push({ left: seconds, run });
+  };
 
   function moveWalker(w: Walker, dt: number): void {
     if (w.wait > 0) {
@@ -381,7 +448,7 @@ export function createHall(seed: number): Hall {
   };
 
   function seatPlayer(w: Walker): void {
-    const seat = takeSeat(seats, w);
+    const seat = takeSeat(seats, w, random.pick);
     if (!seat) {
       go(w, DOOR, leaveHall);
       return;
@@ -390,11 +457,37 @@ export function createHall(seed: number): Hall {
       there.sitting = true;
       there.since = time;
       there.dir = seat.dir;
+      if (!there.resting) return;
+      // A breather, then home.
+      after(random.between(6, 12), () => {
+        seat.who = null;
+        there.seat = null;
+        there.sitting = false;
+        go(there, DOOR, leaveHall);
+      });
     });
   }
 
+  const addPlayer = (at: Point, look: Partial<Walker> = {}) => addWalker({ kind: "player", shirt: random.pick(SHIRTS), x: at[0], y: at[1], ...look });
+  const atCounter = (): Point => [random.between(DESK.x + 4, DESK.x + DESK.w - 4), COUNTER_Y];
+
+  function register(w: Walker): void {
+    w.dir = 3;
+    w.registered = true;
+    w.wait = 0.4;
+    w.then = (done) => {
+      done.speed = 28;
+      seatPlayer(done);
+    };
+  }
+
   function newArrival(): void {
-    seatPlayer(addWalker({ kind: "player", x: DOOR[0], y: DOOR[1], shirt: random.pick(SHIRTS) }));
+    const w = addPlayer([DOOR[0], random.between(ENTRANCE.top + 4, ENTRANCE.bottom - 4)]);
+    stroll(w, [atCounter()], (there) => {
+      there.wait = random.between(0.5, 1.5);
+      there.dir = 3;
+      there.then = register;
+    });
   }
 
   function roam(w: Walker): void {
@@ -408,11 +501,11 @@ export function createHall(seed: number): Hall {
 
   function sendCourier(): void {
     const court = random.pick(courts);
-    const w = addWalker({ kind: "volunteer", x: DESK.x + 30, y: DESK.y - 4, shirt: "knockout", tube: true, speed: 24 });
+    const w = addWalker({ kind: "volunteer", x: DESK.x + 30, y: COUNTER_Y, shirt: "knockout", tube: true, speed: 24 });
     go(w, [court.x + 33, court.y + COURT_WIDTH + 4], (there) => {
       there.tube = false;
       there.wait = 0.8;
-      there.then = () => go(there, [DESK.x + random.between(10, 50), DESK.y - 4], leaveHall);
+      there.then = () => go(there, atCounter(), leaveHall);
     });
   }
 
@@ -492,7 +585,7 @@ export function createHall(seed: number): Hall {
 
   function winPoint(c: Court, side: Side): void {
     // Nobody keeps score of a warm-up: the shuttle is fetched, and off they go again.
-    if (c.warmUp) {
+    if (c.warmUp || c.knockUp > 0) {
       c.state = "dead";
       c.timer = 1;
       c.server = side;
@@ -537,7 +630,7 @@ export function createHall(seed: number): Hall {
           const r = f.receiver;
           r.x = c.x + f.toX + (r.side ? 2 : -2);
           r.y = c.y + f.toY - 2;
-          hit(c, r, c.warmUp ? random.pick(["clear", "lift"] as const) : chooseShot(c, r));
+          hit(c, r, c.warmUp || c.knockUp > 0 ? random.pick(["clear", "lift"] as const) : chooseShot(c, r));
         } else {
           f.t = f.duration;
           const wide = f.toY < 0 || f.toY > COURT_WIDTH;
@@ -561,7 +654,7 @@ export function createHall(seed: number): Hall {
 
   /* a court's day */
 
-  /** Hands shaken at the net; then the score goes to the desk, the winners back to the call area and the losers home. */
+  /** Hands shaken at the net; then the score goes to the desk, the winners back to the benches, and the losers too for a breather before they go home. */
   function endMatch(c: Court, winner: Side): void {
     c.winner = null;
     c.state = "handshake";
@@ -570,23 +663,20 @@ export function createHall(seed: number): Hall {
       p.toX = NET_X + (p.side ? 3 : -3);
       p.toY = 12 + p.slot * 6;
     }
-    timers.push({
-      left: 2.2,
-      run: () => {
-        for (const p of c.players) {
-          const w = addWalker({ kind: "player", x: p.x, y: p.y, shirt: p.shirt });
-          go(w, [random.between(DESK.x + 4, DESK.x + DESK.w - 4), DESK.y - 4], (there) => {
-            there.wait = random.between(0.8, 1.6);
-            there.dir = 1;
-            there.then = () => (p.side === winner ? seatPlayer(there) : go(there, DOOR, leaveHall));
-          });
-        }
-        c.players = [];
-        c.state = "empty";
-        c.timer = random.between(1.5, 3.5);
-        board.shift();
-        board.push(newLine());
-      },
+    after(2.2, () => {
+      for (const p of c.players) {
+        const w = addPlayer([p.x, p.y], { shirt: p.shirt, registered: true, resting: p.side !== winner });
+        go(w, atCounter(), (there) => {
+          there.wait = random.between(0.8, 1.6);
+          there.dir = 3;
+          there.then = seatPlayer;
+        });
+      }
+      c.players = [];
+      c.state = "empty";
+      c.timer = random.between(1.5, 3.5);
+      board.shift();
+      board.push(newLine());
     });
   }
 
@@ -604,9 +694,9 @@ export function createHall(seed: number): Hall {
     });
   }
 
-  /** Calls whoever has waited longest to a warm-up court, two or four together; false when there aren't two. */
-  function callToWarmUp(c: Court): boolean {
-    const seated = seats.flatMap((s) => (s.who?.sitting ? [s.who] : [])).sort((a, b) => a.since - b.since);
+  /** Calls whoever has waited longest on the benches to a court, two or four together; false when there aren't two. */
+  function callFromBenches(c: Court): boolean {
+    const seated = seats.flatMap((s) => (s.who?.sitting && !s.who.resting ? [s.who] : [])).sort((a, b) => a.since - b.since);
     const four = random.next() < 0.35 && seated.length >= 4;
     if (seated.length < 2) return false;
     const called = seated.slice(0, four ? 4 : 2);
@@ -624,22 +714,41 @@ export function createHall(seed: number): Hall {
     const ready = courts.filter((w) => w.warmUp && w.players.length > 0 && w.warmedUp >= WARM_UP_LEAST);
     if (ready.length === 0) return false;
     const from = ready.reduce((a, b) => (b.warmedUp > a.warmedUp ? b : a));
-    const called = from.players.map((p) => addWalker({ kind: "player", x: p.x, y: p.y, shirt: p.shirt }));
+    const called = from.players.map((p) => addPlayer([p.x, p.y], { shirt: p.shirt, registered: true }));
     from.players = [];
     from.flight = null;
     from.state = "empty";
     from.timer = random.between(1, 2);
     send(c, called);
+    announce(c);
+    return true;
+  }
+
+  function announce(c: Court): void {
+    c.umpire = true;
     calling.court = c;
     calling.left = 2.4;
     board[0]!.highlight = 1.6;
-    return true;
+  }
+
+  /** Finds an empty court its next players; false when there are none yet. */
+  function fill(c: Court): boolean {
+    if (c.fresh) {
+      if (!callFromBenches(c)) return false;
+      c.fresh = false;
+      c.knockUp = random.between(4, 6);
+      announce(c);
+      return true;
+    }
+    // The day's first matches come before anyone warms up for a later one.
+    if (c.warmUp) return !courts.some((other) => other.fresh) && callFromBenches(c);
+    return callMatch(c);
   }
 
   function stepCourt(c: Court, dt: number): void {
     if (c.state === "empty") {
       c.timer -= dt;
-      if (c.timer <= 0 && !(c.warmUp ? callToWarmUp(c) : callMatch(c))) c.timer = 1;
+      if (c.timer <= 0 && open && !fill(c)) c.timer = 0.5;
     } else if (c.state === "arriving" && c.called.every((w) => w.arrived)) {
       const players = c.called.map((w, k) => {
         w.gone = true;
@@ -651,7 +760,21 @@ export function createHall(seed: number): Hall {
     }
     if (c.players.length === 0) return;
     if (c.warmUp) c.warmedUp += dt;
-    stepPlay(c, c.warmUp ? dt * WARM_UP_TEMPO : dt);
+    stepPlay(c, c.warmUp || c.knockUp > 0 ? dt * WARM_UP_TEMPO : dt);
+    if (c.knockUp > 0) {
+      c.knockUp -= dt;
+      if (c.knockUp > 0) return;
+      // Knocked up enough: the match starts from love all.
+      c.knockUp = 0;
+      c.server = 0;
+      c.state = "dead";
+      c.timer = 1;
+      c.flight = null;
+    }
+    if (!c.warmUp && !playing) {
+      playing = true;
+      sign = null;
+    }
   }
 
   /* the crowd */
@@ -662,13 +785,13 @@ export function createHall(seed: number): Hall {
       if (cheer.t >= 0.05) continue;
       for (const p of crowd) {
         // The stand on that court's side, level with it.
-        const near = (p.face === 0) === (cheer.court.col === 0) && Math.abs(p.y - cheer.court.y - 15) < 34;
+        const near = p.face === (cheer.court.col === 0 ? 0 : 2) && Math.abs(p.y - cheer.court.y - 15) < 34;
         if (near && random.next() < 0.45) p.up = random.between(0.4, 0.9);
       }
     }
     for (let i = cheers.length - 1; i >= 0; i--) if (cheers[i]!.t > 1) cheers.splice(i, 1);
     for (const p of crowd) if (p.up > 0) p.up -= dt;
-    // A wave every few seconds: down the left stand, up the right, and everyone settles again.
+    // A wave every few seconds: down the left stand, along the bottom, up the right, and everyone settles again.
     nextWave -= dt;
     if (nextWave <= 0) {
       nextWave += random.between(6, 8);
@@ -677,12 +800,18 @@ export function createHall(seed: number): Hall {
     }
     if (wave === null) return;
     wave += dt * WAVE_SPEED;
-    const length = HALL_H + 2 * OVERRUN;
+    const side = BOTTOM_STAND + ABOVE;
+    const across = RIGHT_WALL - LEFT_WALL;
     for (const p of crowd) {
-      const along = p.face === 0 ? p.y + OVERRUN : length + (HALL_H + OVERRUN - p.y);
+      const down = Math.min(p.y, BOTTOM_STAND) + ABOVE;
+      const along = p.face === 0 ? down : p.face === 3 ? side + p.x - LEFT_WALL : side + across + side - down;
       if (Math.abs(along - wave) < WAVE_REACH) p.up = Math.max(p.up, 0.35);
     }
-    if (wave > 2 * length) wave = null;
+    if (wave > 2 * side + across) wave = null;
+  }
+
+  function applaud(share: number): void {
+    for (const p of crowd) if (random.next() < share) p.up = random.between(0.4, 1.2);
   }
 
   function step(dt: number): void {
@@ -695,15 +824,18 @@ export function createHall(seed: number): Hall {
       timer.run();
     }
     for (const c of courts) stepCourt(c, dt);
-    for (const w of walkers) if (!w.sitting) moveWalker(w, dt);
+    for (const w of walkers) {
+      if (!w.sitting) moveWalker(w, dt);
+      if (w.giving > 0) w.giving -= dt;
+    }
     for (let i = walkers.length - 1; i >= 0; i--) if (walkers[i]!.gone) walkers.splice(i, 1);
     nextArrival -= dt;
-    if (nextArrival <= 0) {
+    if (open && nextArrival <= 0) {
       nextArrival = random.between(3, 6);
       if (walkers.filter((w) => w.kind === "player").length < MAX_WAITING_PLAYERS) newArrival();
     }
     nextCourier -= dt;
-    if (nextCourier <= 0) {
+    if (open && playing && nextCourier <= 0) {
       nextCourier = random.between(5, 9);
       sendCourier();
     }
@@ -717,47 +849,78 @@ export function createHall(seed: number): Hall {
 
   const newLine = (): BoardLine => ({ length: random.whole(20, 44), highlight: 0 });
   const board = Array.from({ length: BOARD.lines }, newLine);
-  const desk: DeskStaff[] = [0, 1, 2, 3].map((k) => ({ x: DESK.x + 9 + k * 14, y: DESK.y + 10, look: 0 }));
-  for (const x of INNER_LANES) roam(addWalker({ kind: "referee", x, y: MAIN_AISLE, shirt: "muted" }));
+  const desk: DeskStaff[] = [0, 1, 2, 3].map((k) => ({ x: DESK.x + 9 + k * 14, y: DESK.y - 4, look: 0 }));
+  for (const x of INNER_LANES) roam(addWalker({ kind: "referee", x, y: TOP_AISLE, shirt: "muted" }));
 
   const crowd: Spectator[] = [];
+  const seatSpectator = (x: number, y: number, face: Spectator["face"], row: number) => {
+    if (random.next() < 0.72) crowd.push({ x, y, face, row, shirt: random.pick(CROWD_SHIRTS), phase: random.next() * 6, up: 0 });
+  };
   for (const face of [0, 2] as const) {
     for (let r = 0; r < STAND_ROWS; r++) {
-      for (let y = 4 - OVERRUN; y < HALL_H + OVERRUN - 4; y += 5) {
-        if (random.next() >= 0.72) continue;
-        const at: Point = [(face === 0 ? 0 : RIGHT_STAND) + r * STAND_ROW + 3, y + (r % 2) * 2];
+      for (let y = 4 - ABOVE; y < HALL_H + BELOW - 4; y += 5) {
+        const at = y + (r % 2) * 2;
         // Nobody sits over the way in.
-        if (face === 0 && Math.abs(at[1] - MAIN_AISLE) < 8) continue;
-        crowd.push({ x: at[0], y: at[1], face, shirt: random.pick(CROWD_SHIRTS), phase: random.next() * 6, up: 0 });
+        if (face === 0 && at > ENTRANCE.top - 3 && at < ENTRANCE.bottom + 3) continue;
+        seatSpectator((face === 0 ? 0 : RIGHT_STAND) + r * STAND_ROW + 3, at, face, r);
       }
     }
   }
+  for (let r = 0; BOTTOM_STAND + (r + 1) * STAND_ROW <= HALL_H + BELOW; r++) {
+    for (let x = LEFT_WALL + 4; x < RIGHT_WALL - 3; x += 5) seatSpectator(x + (r % 2) * 2, BOTTOM_STAND + r * STAND_ROW + 3, 3, r);
+  }
 
-  courts.forEach((c, k) => {
-    // One court stands empty, so a match is called soon after the page opens.
-    if (k === 6) {
-      c.timer = 2;
-      return;
+  function fillCourts(): void {
+    for (const c of courts) {
+      const steps = Array.from({ length: random.next() < 0.35 ? 4 : 2 }, () => random.next() * 6);
+      const home = random.pick(SHIRTS);
+      const away = random.pick(SHIRTS.filter((shirt) => shirt !== home));
+      const players = steps.map((stride, i) => newPlayer(i, i % 2 ? away : home, stride, 0, 0));
+      startMatch(c, players, c.warmUp ? [0, 0] : [random.whole(3, 19), random.whole(3, 19)]);
+      if (c.warmUp) c.warmedUp = random.between(4, 9);
+      for (const p of players) {
+        p.x = c.x + p.toX;
+        p.y = c.y + p.toY;
+      }
+      c.timer = random.between(0.2, 2.5);
     }
-    const steps = Array.from({ length: random.next() < 0.35 ? 4 : 2 }, () => random.next() * 6);
-    const home = random.pick(SHIRTS);
-    const away = random.pick(SHIRTS.filter((shirt) => shirt !== home));
-    const players = steps.map((stride, i) => newPlayer(i, i % 2 ? away : home, stride, 0, 0));
-    startMatch(c, players, c.warmUp ? [0, 0] : [random.whole(3, 19), random.whole(3, 19)]);
-    if (c.warmUp) c.warmedUp = random.between(4, 9);
-    for (const p of players) {
-      p.x = c.x + p.toX;
-      p.y = c.y + p.toY;
+  }
+
+  function fillSeats(people: number): void {
+    for (let k = 0; k < people; k++) {
+      const w = addPlayer(DOOR, { registered: true, sitting: true });
+      const seat = takeSeat(seats, w, random.pick);
+      if (seat) [w.x, w.y, w.dir] = [seat.x, seat.y, seat.dir];
+      else w.gone = true;
     }
-    c.timer = random.between(0.2, 2.5);
+  }
+
+  openStage[stage]({
+    random,
+    courts,
+    addPlayer,
+    stroll,
+    register,
+    after,
+    holdArrivals: (seconds) => {
+      nextArrival = seconds;
+    },
+    sign: (text) => {
+      sign = text;
+    },
+    fillCourts,
+    fillSeats,
+    close: () => {
+      open = false;
+    },
+    handOver: () => {
+      for (const w of walkers) if (w.kind === "presenter") w.giving = 0.8;
+    },
+    applaud,
   });
 
-  for (let k = 0; k < 6; k++) {
-    const seat = seats[k * 3]!;
-    const w = addWalker({ kind: "player", x: seat.x, y: seat.y, shirt: random.pick(SHIRTS), dir: seat.dir, seat, sitting: true });
-    seat.who = w;
-  }
   return {
+    stage,
     courts,
     walkers,
     seats,
@@ -770,6 +933,12 @@ export function createHall(seed: number): Hall {
     },
     get clock() {
       return clock;
+    },
+    get sign() {
+      return sign;
+    },
+    get playing() {
+      return playing;
     },
     get lastWave() {
       return lastWave;
@@ -787,25 +956,26 @@ function newPlayer(index: number, shirt: Shirt, step: number, x: number, y: numb
   return { ...stanceOf(index), x, y, shirt, step, toX: 0, toY: 0, dir: 0, moving: false, swing: 0, swinging: 0 };
 }
 
-/* ---------- the caption under the hall ---------- */
+/* ---------- the clock, the scoreboard and the counts ---------- */
 
-export interface Caption {
+export interface Signs {
   clock: string;
+  scoreboard: string;
   counts: string;
 }
 
-const clockText = (minute: number) => `MAIN HALL · SAT ${String(Math.floor(minute / 60) % 24).padStart(2, "0")}:${String(Math.floor(minute % 60)).padStart(2, "0")}`;
+const clockText = (minute: number) => `SAT ${String(Math.floor(minute / 60) % 24).padStart(2, "0")}:${String(Math.floor(minute % 60)).padStart(2, "0")}`;
 
-/** What the caption says before the hall has started moving (and without JavaScript). */
-export const OPENING_CAPTION: Caption = { clock: clockText(OPENING_MINUTE), counts: `${COURT_PLACES.length} courts · ${MATCH_COURTS - 1} live` };
-
-export function captionOf(hall: Hall): Caption {
-  const live = hall.courts.filter((c) => !c.warmUp && c.players.length > 0 && c.state !== "handshake").length;
-  const warming = hall.courts.reduce((sum, c) => sum + (c.warmUp ? c.players.length : 0), 0);
+/** What the signs along the bottom say: the live courts take turns on the scoreboard. */
+export function signsOf(hall: Hall): Signs {
+  const live = hall.courts.filter((c) => !c.warmUp && c.players.length > 0 && c.knockUp === 0);
+  const shown = live[Math.floor(hall.time / SCOREBOARD_TURN) % Math.max(1, live.length)];
   const waiting = hall.seats.filter((s) => s.who?.sitting).length;
+  const registered = hall.walkers.filter((w) => w.registered).length + hall.courts.reduce((sum, c) => sum + c.players.length, 0);
   return {
     clock: clockText(hall.clock),
-    counts: `${hall.courts.length} courts · ${live} live · ${warming} warming up · ${waiting} in call area`,
+    scoreboard: hall.sign ?? (shown ? `COURT ${shown.n}  ${shown.score.map((n) => String(n).padStart(2, "0")).join("-")}` : "NEXT MATCH SOON"),
+    counts: hall.stage === "awards" ? "ALL GAMES PLAYED" : hall.playing ? `${live.length} LIVE · ${waiting} WAITING` : `${registered} REGISTERED`,
   };
 }
 

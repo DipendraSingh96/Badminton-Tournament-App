@@ -1,63 +1,66 @@
 import { drawText } from "./font";
 import {
+  ABOVE,
+  AWARDS,
+  BELOW,
+  BENCHES,
   BOARD,
-  CALL_AREA,
+  BOTTOM_STAND,
   CELL_H,
   CELL_W,
   COURT_LENGTH,
   COURT_PLACES,
   COURT_WIDTH,
   DESK,
+  ENTRANCE,
   HALL_H,
   HALL_W,
   LEFT_WALL,
-  MAIN_AISLE,
   MIDDLE_X,
-  OVERRUN,
   RIGHT_STAND,
   RIGHT_WALL,
-  SEATS_PER_SIDE,
-  SERVICE_Y,
+  SCOREBOARD,
   STAND_ROW,
   STAND_ROWS,
   STAND_W,
 } from "./layout";
 import type { Palette } from "./palette";
-import { clamp, lerp, shuttleProgress, type Court, type Hall } from "./sim";
-import { drawPerson, drawSpectator, pixel } from "./sprites";
+import { clamp, lerp, shuttleProgress, signsOf, type Court, type Hall } from "./sim";
+import { clearSeat, drawPerson, drawSpectator, pixel, standColour, stirring } from "./sprites";
 
 type Context = CanvasRenderingContext2D;
 
 /**
  * What must be seen, in hall pixels: the courts with two rows of audience on
- * either side, and all but the very edges from top to bottom. The picture is
- * as large as whole pixels allow with that in view.
+ * either side, and everything from the desk to the first rows along the
+ * bottom. The picture is as large as whole pixels allow with that in view.
  */
 const IN_VIEW_W = RIGHT_STAND - STAND_W + 4 * STAND_ROW;
-const IN_VIEW_H = HALL_H - 8;
-/** The middle of that view is this far below the hall's own middle: the desk is at the very bottom. */
-const VIEW_DROP = 2;
+const IN_VIEW_H = HALL_H;
+/** Of a window taller than the hall, at most this much goes above it; the audience fills the rest. */
+const HEADROOM = 26;
 /** Never smaller than this many of the screen's pixels to one of the hall's. */
 const MIN_SCALE = 2;
 
-/** Everything that never moves: floor, stands, walls, courts and the service strip. */
+/** Everything that never moves: floor, stands, walls, courts, benches, the desk and the boards. */
 export function drawStatic(c: Context, colours: Palette): void {
   const fill = (colour: string, x: number, y: number, w: number, h: number) => {
     c.fillStyle = colour;
     c.fillRect(x, y, w, h);
   };
-  const top = -OVERRUN;
-  const height = HALL_H + 2 * OVERRUN;
-  fill(colours.floor, 0, top, HALL_W, height);
-  for (let y = top + 4; y < top + height; y += 6) fill(colours.floorboard, STAND_W, y, RIGHT_STAND - STAND_W, 1);
+  const height = ABOVE + HALL_H + BELOW;
+  fill(colours.floor, 0, -ABOVE, HALL_W, height);
+  for (let y = 4 - ABOVE; y < BOTTOM_STAND; y += 6) fill(colours.floorboard, STAND_W, y, RIGHT_STAND - STAND_W, 1);
 
-  // The stands, their rows running up and down, and the way in under the left one.
-  for (const x0 of [0, RIGHT_STAND]) for (let r = 0; r < STAND_ROWS; r++) fill(r % 2 ? colours.card : colours.inset, x0 + r * STAND_ROW, top, STAND_ROW, height);
-  fill(colours.dim, LEFT_WALL, top, 1, height);
-  fill(colours.dim, RIGHT_WALL, top, 1, height);
-  fill(colours.floor, 0, MAIN_AISLE - 5, LEFT_WALL + 1, 10);
-  drawText(c, "IN", STAND_W - 12, MAIN_AISLE - 2, colours.dim);
-  for (let x = LEFT_WALL + 5; x < RIGHT_WALL - 4; x += 4) fill(colours.dim, x, SERVICE_Y, 2, 1);
+  // The stands: rows running up and down at the sides, across at the bottom; and the way in under the left one.
+  for (const x0 of [0, RIGHT_STAND]) for (let r = 0; r < STAND_ROWS; r++) fill(standColour(colours, r), x0 + r * STAND_ROW, -ABOVE, STAND_ROW, height);
+  for (let r = 0; BOTTOM_STAND + r * STAND_ROW < HALL_H + BELOW; r++) fill(standColour(colours, r), STAND_W, BOTTOM_STAND + r * STAND_ROW, RIGHT_STAND - STAND_W, STAND_ROW);
+  fill(colours.dim, LEFT_WALL, -ABOVE, 1, height);
+  fill(colours.dim, RIGHT_WALL, -ABOVE, 1, height);
+  fill(colours.dim, LEFT_WALL, BOTTOM_STAND - 1, RIGHT_WALL - LEFT_WALL, 1);
+  fill(colours.floor, 0, ENTRANCE.top, LEFT_WALL + 1, ENTRANCE.bottom - ENTRANCE.top);
+  fill(colours.dim, 0, ENTRANCE.top, LEFT_WALL, 1);
+  fill(colours.dim, 0, ENTRANCE.bottom - 1, LEFT_WALL, 1);
 
   for (const court of COURT_PLACES) {
     fill(colours.card, court.cellX, court.cellY, CELL_W, CELL_H);
@@ -84,18 +87,55 @@ export function drawStatic(c: Context, colours: Palette): void {
     else drawText(c, String(court.n), court.cellX + 2, court.cellY + 2, colours.dim);
   }
 
-  drawText(c, "CONTROL DESK", DESK.x, SERVICE_Y + 3, colours.muted);
+  for (const b of BENCHES) fill(colours.inset, b.x, b.y, 3, b.h);
+
+  drawText(c, "CONTROL DESK", DESK.x, 1, colours.muted);
   fill(colours.inset, DESK.x, DESK.y, DESK.w, 7);
-  fill(colours.dim, DESK.x, DESK.y + 6, DESK.w, 1);
+  fill(colours.dim, DESK.x, DESK.y, DESK.w, 1);
   for (let k = 0; k < 4; k++) fill(colours.card, DESK.x + 6 + k * 14, DESK.y + 2, 6, 3);
 
-  drawText(c, "ORDER OF PLAY", BOARD.x, SERVICE_Y + 3, colours.muted);
+  drawText(c, "ORDER OF PLAY", BOARD.x, 1, colours.muted);
   fill(colours.card, BOARD.x, BOARD.y, BOARD.w, BOARD.h);
   fill(colours.dim, BOARD.x, BOARD.y, BOARD.w, 1);
   fill(colours.dim, BOARD.x, BOARD.y + BOARD.h - 1, BOARD.w, 1);
 
-  drawText(c, "CALL AREA", MIDDLE_X - 17, CALL_AREA.top - 10, colours.muted);
-  for (const x of CALL_AREA.benchesX) fill(colours.inset, x, CALL_AREA.top - 3, 3, (SEATS_PER_SIDE - 1) * CALL_AREA.spacing + 6);
+  fill(colours.background, SCOREBOARD.x, SCOREBOARD.y, SCOREBOARD.w, SCOREBOARD.h);
+  fill(colours.dim, SCOREBOARD.x, SCOREBOARD.y, SCOREBOARD.w, 1);
+  fill(colours.dim, SCOREBOARD.x, SCOREBOARD.y + SCOREBOARD.h - 1, SCOREBOARD.w, 1);
+}
+
+/** A letter's width, with the space after it. */
+const LETTER = 4;
+
+/** The clock, the scoreboard and the counts. */
+function drawSigns(c: Context, colours: Palette, hall: Hall): void {
+  const { clock, scoreboard, counts } = signsOf(hall);
+  const y = SCOREBOARD.y + 3;
+  if (hall.time % 1.6 < 0.8) {
+    c.fillStyle = colours.accent;
+    c.fillRect(LEFT_WALL + 4, y + 1, 3, 3);
+  }
+  drawText(c, clock, LEFT_WALL + 10, y, colours.foreground);
+  drawText(c, scoreboard, Math.round(MIDDLE_X - (scoreboard.length * LETTER - 1) / 2), y, colours.accent);
+  drawText(c, counts, RIGHT_WALL - 3 - counts.length * LETTER, y, colours.muted);
+}
+
+/** The place for awards: a mat, and a table with the prizes not given yet. */
+function drawAwards(c: Context, colours: Palette, hall: Hall): void {
+  const { table, rows } = AWARDS;
+  c.fillStyle = colours.mat;
+  c.fillRect(MIDDLE_X - 24, 8, 48, 20);
+  c.fillStyle = colours.inset;
+  c.fillRect(table.x, table.y, table.w, table.h);
+  const given = new Set(hall.walkers.map((w) => w.prize));
+  const metals = { 2: colours.knockout, 1: colours.accent, 3: colours.bronze } as const;
+  ([2, 1, 3] as const).forEach((place, k) => {
+    if (given.has(place)) return;
+    c.fillStyle = metals[place];
+    c.fillRect(table.x + 4 + k * 9, table.y + 1, place === 1 ? 3 : 2, place === 1 ? 3 : 2);
+  });
+  c.fillStyle = colours.dim;
+  for (let x: number = rows.x - 4; x < rows.x + rows.across * rows.gap; x += 4) c.fillRect(x, rows.y - 5, 2, 1);
 }
 
 /** The shuttle: its shadow on the floor, a trail, and itself above. */
@@ -133,13 +173,13 @@ function drawOfficials(c: Context, colours: Palette, court: Court): void {
   const umpire = { x: court.x + 33, y: court.y - 5 };
   c.fillStyle = colours.inset;
   c.fillRect(umpire.x - 2, umpire.y - 2, 5, 4);
-  drawPerson(c, colours, umpire.x, umpire.y, 1, "muted");
+  if (court.umpire) drawPerson(c, colours, umpire.x, umpire.y, 1, "muted");
 
   const boardX = court.x + 23;
   const boardY = court.y + COURT_WIDTH + 1;
   c.fillStyle = colours.background;
   c.fillRect(boardX, boardY, 21, 7);
-  if (court.players.length > 0) {
+  if (court.players.length > 0 && court.knockUp === 0) {
     drawText(c, String(court.score[0]).padStart(2, "0"), boardX + 1, boardY + 1, colours.foreground);
     pixel(c, boardX + 10, boardY + 2, colours.dim);
     pixel(c, boardX + 10, boardY + 4, colours.dim);
@@ -155,7 +195,7 @@ function drawCourt(c: Context, colours: Palette, court: Court, time: number): vo
   if (!court.warmUp) drawOfficials(c, colours, court);
 
   // The half that has just won the point.
-  if (!court.warmUp && court.state === "dead" && court.timer > 1.1) {
+  if (!court.warmUp && court.knockUp === 0 && court.state === "dead" && court.timer > 1.1) {
     c.fillStyle = colours.pointWash;
     c.fillRect(court.x + (court.server ? 34 : 0), court.y, 33, COURT_WIDTH);
   }
@@ -166,8 +206,13 @@ function drawCourt(c: Context, colours: Palette, court: Court, time: number): vo
 /** Everything that moves, over the static layer. */
 export function drawDynamic(c: Context, colours: Palette, hall: Hall, still: CanvasImageSource, inView: (x: number, y: number) => boolean): void {
   const { time } = hall;
-  c.drawImage(still, 0, -OVERRUN);
-  for (const p of hall.crowd) if (inView(p.x, p.y)) drawSpectator(c, colours, p, time);
+  c.drawImage(still, 0, -ABOVE);
+  drawSigns(c, colours, hall);
+  if (hall.stage === "awards") drawAwards(c, colours, hall);
+  // Everyone sitting still is in the picture already: only those who stir are drawn again.
+  const stirred = hall.crowd.filter((p) => stirring(p, time) && inView(p.x, p.y));
+  for (const p of stirred) clearSeat(c, colours, p);
+  for (const p of stirred) drawSpectator(c, colours, p, time);
   hall.board.forEach((line, k) => {
     c.fillStyle = line.highlight > 0 && Math.sin(time * 16) > 0 ? colours.knockout : k === 0 ? colours.muted : colours.dim;
     c.fillRect(BOARD.x + 4, BOARD.y + 3 + k * 3, line.length, 1);
@@ -175,10 +220,17 @@ export function drawDynamic(c: Context, colours: Palette, hall: Hall, still: Can
     c.fillRect(BOARD.x + BOARD.w - 10, BOARD.y + 3 + k * 3, 6, 1);
   });
   for (const court of hall.courts) drawCourt(c, colours, court, time);
-  for (const d of hall.desk) drawPerson(c, colours, d.x, d.y, d.look > 0.6 ? 0 : d.look < -0.6 ? 2 : 3, "muted");
+  for (const d of hall.desk) drawPerson(c, colours, d.x, d.y, d.look > 0.6 ? 0 : d.look < -0.6 ? 2 : 1, "muted");
   for (const w of hall.walkers) {
     const walking = w.path.length > 0 && w.wait <= 0 && !w.sitting;
-    drawPerson(c, colours, w.x, w.y, w.dir, w.shirt, { racket: w.kind === "player" && !w.sitting, step: walking ? w.step : undefined, tube: w.tube });
+    drawPerson(c, colours, w.x, w.y, w.dir, w.shirt, {
+      // Rackets stay in their bags until someone has registered.
+      racket: w.kind === "player" && w.registered && !w.sitting && hall.stage !== "awards",
+      step: walking ? w.step : undefined,
+      tube: w.tube,
+      prize: w.prize,
+      giving: w.giving > 0,
+    });
   }
   const called = hall.calling.left > 0 ? hall.calling.court : null;
   if (called && Math.sin(time * 10) > 0) {
@@ -202,23 +254,22 @@ export interface Renderer {
 
 /**
  * Draws the hall at one pixel to one, then blown up by a whole number of the
- * screen's own pixels, so its pixels are all the same size and square. It sits
- * in the middle of its panel; where the panel is too short for all of it, it
- * drifts slowly up and down.
+ * screen's own pixels, so its pixels are all the same size and square. It is
+ * centred from side to side and starts near the top; where there isn't the
+ * height for all of it, it drifts slowly up and down.
  */
 export function createRenderer(canvas: HTMLCanvasElement, colours: Palette): Renderer {
   const screen = context(canvas);
   const still = document.createElement("canvas");
   still.width = HALL_W;
-  still.height = HALL_H + 2 * OVERRUN;
+  still.height = ABOVE + HALL_H + BELOW;
   const floor = context(still);
-  floor.setTransform(1, 0, 0, 1, 0, OVERRUN);
-  drawStatic(floor, colours);
+  floor.setTransform(1, 0, 0, 1, 0, ABOVE);
+  /** The hall the still picture is of: each one seats its own audience. */
+  let pictured: Hall | null = null;
   const buffer = document.createElement("canvas");
   const small = context(buffer);
   let scale = MIN_SCALE;
-
-  const offset = (room: number, size: number, least: number, sway: number) => Math.round((room - size) / 2 + (room < least ? ((least - room) / 2) * Math.sin(sway) : 0));
 
   return {
     resize(panelWidth, panelHeight, pixelRatio) {
@@ -231,8 +282,14 @@ export function createRenderer(canvas: HTMLCanvasElement, colours: Palette): Ren
       canvas.height = height;
     },
     draw(hall) {
-      const ox = offset(buffer.width, HALL_W, IN_VIEW_W, hall.time * 0.045);
-      const oy = offset(buffer.height, HALL_H, IN_VIEW_H, hall.time * 0.03) - VIEW_DROP;
+      if (hall !== pictured) {
+        drawStatic(floor, colours);
+        for (const p of hall.crowd) drawSpectator(floor, colours, p, null);
+        pictured = hall;
+      }
+      const ox = Math.round((buffer.width - HALL_W) / 2);
+      const spare = buffer.height - IN_VIEW_H;
+      const oy = Math.round(spare >= 0 ? Math.min(HEADROOM, spare / 2) : spare * (0.5 + 0.5 * Math.sin(hall.time * 0.1)));
       small.setTransform(1, 0, 0, 1, 0, 0);
       small.fillStyle = colours.background;
       small.fillRect(0, 0, buffer.width, buffer.height);

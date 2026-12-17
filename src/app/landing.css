@@ -1,8 +1,9 @@
-/* The landing page: the way in on the left, the hall on the right, one under
-   the other on a narrow screen. Always in the dark theme (the `dark` class on
+/* The landing page: the way in on the left, with the hall as the background on
+   the right; one under the other on a narrow screen. Always in the dark theme (the `dark` class on
    `.hero`), whatever theme the app is in. */
 
 .landing-hero {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -16,6 +17,8 @@
 }
 
 .landing-top {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -30,6 +33,12 @@
   font: 600 17px/1 var(--font-display);
   letter-spacing: 0.22em;
   text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.landing-top .hall-button {
+  padding: 10px 14px;
+  font-size: 14px;
 }
 
 .landing-mark b {
@@ -41,7 +50,11 @@
 }
 
 .landing-split {
+  position: relative;
+  z-index: 1;
   flex: 1;
+  /* Its empty half lies over the hall. */
+  pointer-events: none;
   display: grid;
   grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
   gap: clamp(28px, 4vw, 56px);
@@ -53,6 +66,7 @@
 }
 
 .landing-copy {
+  pointer-events: auto;
   display: grid;
   gap: 0;
   align-content: center;
@@ -80,12 +94,18 @@
   animation: landing-rise 0.8s 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
+/* The three parts of a tournament to see in the hall (hall.css has the buttons). */
+.landing-copy .hall-stages {
+  margin-top: 28px;
+  animation: landing-rise 0.8s 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
 .landing-cta {
   justify-self: start;
   display: inline-flex;
   align-items: center;
   gap: 12px;
-  margin-top: 30px;
+  margin-top: 28px;
   padding: 17px 28px;
   border-radius: 8px;
   background: var(--primary);
@@ -121,7 +141,7 @@
 
 .landing-card {
   max-width: 460px;
-  margin-top: 36px;
+  margin-top: 28px;
   padding: 4px 8px;
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -227,6 +247,7 @@
 @media (prefers-reduced-motion: reduce) {
   .landing-word,
   .landing-sub,
+  .landing-copy .hall-stages,
   .landing-cta,
   .landing-card {
     animation: none;

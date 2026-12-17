@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CALL_AREA, CELL_H, CELL_W, COURT_PLACES, COURT_WIDTH, DESK, DOOR, INNER_LANES, MAIN_AISLE, MATCH_COURTS, SEATS_PER_SIDE, courtAt, type CourtPlace, type Point } from "./layout";
-import { OPENING_CAPTION, captionOf, createHall, createSeats, route, takeSeat, winsMatch, type Hall, type Walker } from "./sim";
+import { BENCHES, CELL_H, CELL_W, COUNTER_Y, COURT_PLACES, COURT_WIDTH, DESK, DOOR, INNER_LANES, MATCH_COURTS, TOP_AISLE, courtAt, type CourtPlace, type Point } from "./layout";
+import { createHall, createSeats, route, signsOf, takeSeat, winsMatch, type Hall, type Walker } from "./sim";
 
 const STEP = 1 / 30;
 const MINUTE = 60 / STEP;
@@ -10,9 +10,9 @@ const LONG = { timeout: 60_000 };
 /** Where people go off court: the door, the desk, where referees start, and every seat. */
 const PLACES: Point[] = [
   DOOR,
-  [DESK.x + 4, DESK.y - 4],
-  [DESK.x + DESK.w - 4, DESK.y - 4],
-  ...INNER_LANES.map((x): Point => [x, MAIN_AISLE]),
+  [DESK.x + 4, COUNTER_Y],
+  [DESK.x + DESK.w - 4, COUNTER_Y],
+  ...INNER_LANES.map((x): Point => [x, TOP_AISLE]),
   ...createSeats().map((s): Point => [s.x, s.y]),
 ];
 
@@ -65,11 +65,13 @@ describe("route", () => {
     expect(crossings).toEqual([]);
   });
 
-  it("goes round the call area's benches, not through them", () => {
-    const [left, right] = [CALL_AREA.benchesX[0], CALL_AREA.benchesX[1] + 3];
-    const through = points.flatMap((from) =>
-      points.filter((to) => legsOf(from, route(from, to)).some(([a, b]) => touches(a, b, left, CALL_AREA.top - 3, right - left, (SEATS_PER_SIDE - 1) * CALL_AREA.spacing + 6))),
-    );
+  it("goes round the benches, not through them", () => {
+    const through: { from: Point; to: Point }[] = [];
+    for (const from of points) {
+      for (const to of points) {
+        if (legsOf(from, route(from, to)).some(([a, b]) => BENCHES.some((bench) => touches(a, b, bench.x, bench.y, 3, bench.h)))) through.push({ from, to });
+      }
+    }
     expect(through).toEqual([]);
   });
 });
@@ -87,7 +89,7 @@ describe("a match", () => {
   });
 
   it("ends in the hall only when it has been won, and never plays on after", LONG, () => {
-    const hall = createHall(11);
+    const hall = createHall(11, "tournament");
     const before = hall.courts.map((c) => c.state);
     const results: string[] = [];
     let playedOn = 0;
@@ -108,7 +110,7 @@ describe("a match", () => {
   });
 });
 
-describe("the call area", () => {
+describe("the benches", () => {
   const someone = () => ({ seat: null }) as Walker;
 
   it("has no seat for one player more than it has seats", () => {
@@ -124,7 +126,7 @@ describe("the call area", () => {
   });
 
   it("never holds more than its seats through the day, nor anyone twice", LONG, () => {
-    const hall = createHall(11);
+    const hall = createHall(11, "tournament");
     let most = 0;
     let twice = 0;
     let unseated = 0;
@@ -143,8 +145,8 @@ describe("the call area", () => {
 });
 
 describe("how players move through the hall", () => {
-  it("goes from the call area to a warm-up court, and from there to a match", LONG, () => {
-    const hall = createHall(11);
+  it("goes from the benches to a warm-up court, and from there to a match", LONG, () => {
+    const hall = createHall(11, "tournament");
     let sitting = new Set<Walker>();
     let called = new Map<number, Walker[]>();
     const warmed = new Map<number, number>();
@@ -158,7 +160,7 @@ describe("how players move through the hall", () => {
         if (c.state !== "arriving" || called.has(c.n)) continue;
         if (c.warmUp) {
           toWarmUp++;
-          if (!c.called.every((w) => sitting.has(w))) problems.push("to warm up, but not from the call area");
+          if (!c.called.every((w) => sitting.has(w))) problems.push("to warm up, but not from the benches");
         } else {
           matchesOn.set(c.n, (matchesOn.get(c.n) ?? 0) + 1);
           // They set off from where they were warming up, on one warm-up court, which they had used for long enough.
@@ -181,7 +183,7 @@ describe("how players move through the hall", () => {
   });
 
   it("keeps score on the match courts only", LONG, () => {
-    const hall = createHall(11);
+    const hall = createHall(11, "tournament");
     const warmUps = hall.courts.filter((c) => c.warmUp);
     expect(warmUps.map((c) => c.n)).toEqual([9, 10]);
     let scored = 0;
@@ -195,7 +197,7 @@ describe("how players move through the hall", () => {
 
 describe("the crowd", () => {
   it("has a wave every six to eight seconds, which comes and goes", LONG, () => {
-    const hall = createHall(11);
+    const hall = createHall(11, "tournament");
     const starts: number[] = [];
     let settled = 0;
     for (let k = 0; k < 5 * MINUTE; k++) {
@@ -222,7 +224,7 @@ describe("the hall", () => {
     });
 
   it("starts and goes on the same way from the same seed", LONG, () => {
-    const [a, b, other] = [createHall(11), createHall(11), createHall(12)];
+    const [a, b, other] = [createHall(11, "tournament"), createHall(11, "tournament"), createHall(12, "tournament")];
     expect(seen(a)).toBe(seen(b));
     expect(seen(a)).not.toBe(seen(other));
     for (let k = 0; k < 2 * MINUTE; k++) {
@@ -232,8 +234,92 @@ describe("the hall", () => {
     expect(seen(a)).toBe(seen(b));
   });
 
-  it("says the time, and what is going on, in its caption", () => {
-    expect(OPENING_CAPTION).toEqual({ clock: "MAIN HALL · SAT 10:12", counts: "10 courts · 7 live" });
-    expect(captionOf(createHall(11))).toEqual({ clock: "MAIN HALL · SAT 10:12", counts: "10 courts · 7 live · 4 warming up · 6 in call area" });
+  it("puts the clock, each live court's score in turn, and the counts on its signs", () => {
+    const hall = createHall(11, "tournament");
+    const said = new Set<string>();
+    for (let k = 0; k < MINUTE; k++) {
+      hall.step(STEP);
+      said.add(signsOf(hall).scoreboard.slice(0, 7));
+    }
+    expect(signsOf(createHall(11, "tournament"))).toMatchObject({ clock: "SAT 10:12", counts: "8 LIVE · 14 WAITING" });
+    for (let n = 1; n <= MATCH_COURTS; n++) expect(said).toContain(`COURT ${n}`);
+  });
+});
+
+describe("registration", () => {
+  it("crowds the desk for five to six seconds, then lets people go to the benches one by one, and play begins by itself", () => {
+    const hall = createHall(11, "registration");
+    expect(hall.courts.every((c) => c.players.length === 0)).toBe(true);
+    const atDesk = (w: Walker) => w.kind === "player" && !w.registered && Math.abs(w.x - DESK.x - DESK.w / 2) < 45 && w.y < TOP_AISLE && w.path.length === 0;
+    let first: number | null = null;
+    let served: number | null = null;
+    let most = 0;
+    const registeredAt: number[] = [];
+    const known = new Set<Walker>();
+    let skipped = 0;
+    for (let k = 0; k < 2 * MINUTE && !hall.playing; k++) {
+      hall.step(STEP);
+      const crowd = hall.walkers.filter(atDesk).length;
+      most = Math.max(most, crowd);
+      if (crowd > 0) first ??= hall.time;
+      for (const w of hall.walkers) {
+        if (w.registered && !known.has(w)) {
+          known.add(w);
+          registeredAt.push(hall.time);
+          served ??= hall.time;
+        }
+        if (w.sitting && !w.registered) skipped++;
+      }
+      for (const c of hall.courts) if (c.called.some((w) => !w.registered)) skipped++;
+    }
+    expect(skipped).toBe(0);
+    expect(most).toBeGreaterThan(20);
+    expect(served! - first!).toBeGreaterThanOrEqual(5);
+    expect(served! - first!).toBeLessThanOrEqual(6.5);
+    // One by one: never two at the same moment, and nobody is hurried.
+    expect(Math.min(...registeredAt.slice(1).map((t, i) => t - registeredAt[i]!))).toBeGreaterThanOrEqual(0);
+    expect(new Set(registeredAt).size).toBeGreaterThan(registeredAt.length * 0.8);
+    expect(hall.playing).toBe(true);
+    expect(hall.time).toBeLessThan(40);
+  });
+
+  it("fills every match court, each first match starting from love all", LONG, () => {
+    const hall = createHall(11, "registration");
+    const started = new Map<number, string>();
+    for (let k = 0; k < 3 * MINUTE; k++) {
+      hall.step(STEP);
+      for (const c of hall.courts) if (!c.warmUp && c.players.length > 0 && c.knockUp === 0 && !started.has(c.n)) started.set(c.n, c.score.join("-"));
+    }
+    expect(started.size).toBe(MATCH_COURTS);
+    expect(new Set(started.values())).toEqual(new Set(["0-0"]));
+  });
+});
+
+describe("mid-tournament", () => {
+  it("has a match on every match court from the first moment", () => {
+    const hall = createHall(11, "tournament");
+    expect(hall.courts.every((c) => c.players.length >= 2)).toBe(true);
+    expect(hall.courts.filter((c) => !c.warmUp).every((c) => c.score[0] + c.score[1] > 0)).toBe(true);
+  });
+});
+
+describe("awards", () => {
+  it("gives third, second and first their prizes, in that order, with no match going on", () => {
+    const hall = createHall(11, "awards");
+    const order: number[] = [];
+    let played = 0;
+    for (let k = 0; k < MINUTE; k++) {
+      hall.step(STEP);
+      if (hall.courts.some((c) => c.players.length > 0 || c.state !== "empty")) played++;
+      for (const w of hall.walkers) if (w.prize && !order.includes(w.prize)) order.push(w.prize);
+    }
+    expect(order).toEqual([3, 2, 1]);
+    expect(played).toBe(0);
+    expect(hall.walkers.filter((w) => w.kind === "presenter")).toHaveLength(2);
+    expect(signsOf(hall)).toMatchObject({ scoreboard: "CHAMPION", counts: "ALL GAMES PLAYED" });
+    // The three stand apart, with their prizes, and stay.
+    const winners = hall.walkers.filter((w) => w.prize);
+    expect(winners).toHaveLength(3);
+    expect(new Set(winners.map((w) => w.x)).size).toBe(3);
   });
 });

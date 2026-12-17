@@ -13,6 +13,7 @@ export interface Palette {
   knockout: string;
   accent: string;
   accentForeground: string;
+  bronze: string;
   /** Court lines, and quieter lines and labels. */
   line: string;
   dim: string;
@@ -72,6 +73,7 @@ export function paletteFrom(read: (variable: string) => string): Palette {
     knockout: solid(knockout),
     accent: solid(accent),
     accentForeground: solid(colour("--primary-foreground")),
+    bronze: solid(colour("--tl-bronze")),
     line: fade(foreground, 0.72),
     dim: fade(foreground, 0.28),
     floorboard: fade(foreground, 0.018),

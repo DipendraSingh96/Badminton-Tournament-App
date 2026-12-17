@@ -14,7 +14,12 @@ describe("the hall's palette", () => {
   it("can be read from the app's dark theme, every colour of it", () => {
     const css = readFileSync(new URL("../../../app/globals.css", import.meta.url), "utf8");
     const dark = /\n\.dark \{([\s\S]*?)\n\}/.exec(css)![1]!;
-    const palette = paletteFrom((variable) => new RegExp(`${variable}:\\s*([^;]+);`).exec(dark)?.[1] ?? "");
+    // What the dark theme doesn't set again is the base theme's.
+    const base = readFileSync(new URL("../../../app/design-tokens.css", import.meta.url), "utf8");
+    const palette = paletteFrom((variable) => {
+      const value = new RegExp(`${variable}:\\s*([^;]+);`);
+      return (value.exec(dark) ?? value.exec(base))?.[1] ?? "";
+    });
     const ground = parseColour(palette.background);
     const floor = parseColour(palette.floor);
     const card = parseColour(palette.card);

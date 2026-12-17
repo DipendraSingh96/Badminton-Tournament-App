@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
 import { HallScene } from "@/components/landing/hall/HallScene";
-import { HallMotion, PauseMotion } from "@/components/landing/hall/motion";
+import { HallControls, PauseMotion, StageButtons } from "@/components/landing/hall/controls";
 import "./landing.css";
 
 const HEADLINE = "Plan a tournament that fits and pays";
@@ -11,7 +11,7 @@ const delayed = (index: number) => ({ "--i": index }) as CSSProperties;
 
 export default function Home() {
   return (
-    <HallMotion>
+    <HallControls>
       <main className="dark landing-hero">
         <header className="landing-top">
           <span className="landing-mark">
@@ -36,9 +36,7 @@ export default function Home() {
             <p className="landing-sub">
               For badminton organisers: check courts and time, see what it costs, and find the entries you need to break even.
             </p>
-            <Link href="/plan" className="landing-cta">
-              Plan a tournament <span aria-hidden="true">→</span>
-            </Link>
+            <StageButtons />
             <aside aria-label="What the planner answers" className="landing-card">
               <ol>
                 <li>
@@ -66,11 +64,14 @@ export default function Home() {
                 </li>
               </ol>
             </aside>
+            <Link href="/plan" className="landing-cta">
+              Plan a tournament <span aria-hidden="true">→</span>
+            </Link>
           </section>
-
-          <HallScene />
         </div>
+        {/* Behind the text, and fading out before it; under it on a narrow screen. */}
+        <HallScene />
       </main>
-    </HallMotion>
+    </HallControls>
   );
 }

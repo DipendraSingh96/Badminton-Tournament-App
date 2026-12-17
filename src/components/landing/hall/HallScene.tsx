@@ -1,43 +1,53 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
+import { useHallControls } from "./controls";
 import "./hall.css";
-import { useHallMotion } from "./motion";
 import { readPalette } from "./palette";
 import { createRenderer } from "./render";
-import { OPENING_CAPTION, captionOf, createHall, type Caption } from "./sim";
+import { createHall, type Hall } from "./sim";
+import type { Stage } from "./stages";
 
 /** The same hall every time. */
 const SEED = 11;
-/** The hall has been going for two seconds when the page opens. */
-const HEAD_START = { steps: 60, seconds: 1 / 30 };
+/** Seconds each stage has been going when it opens. */
+const HEAD_START: Readonly<Record<Stage, number>> = { registration: 0.5, tournament: 2, awards: 0.5 };
+/** And when it is shown as a still picture: the crowd at the desk, and the champion with the cup. */
+const STILL_AT: Readonly<Record<Stage, number>> = { registration: 7, tournament: 2, awards: 19 };
+const STEP = 1 / 30;
 /** A frame moves the hall on by this much at most, however late it is. */
 const LONGEST_FRAME = 0.05;
 const FIRST_FRAME = 0.016;
+/** Half of the change from one stage to another: out, then in (the same as in hall.css). */
+const FADE_MS = 150;
 
-/** The landing page's hall: a tournament under way, from above, in a framed panel, with its clock and live counts underneath. */
+const DESCRIPTION: Readonly<Record<Stage, string>> = {
+  registration: "Animated top-down view of a ten-court badminton hall: players come in, register at the control desk and go to the benches",
+  tournament: "Animated top-down view of a ten-court badminton hall during a tournament, with a match on every court and an audience on three sides",
+  awards: "Animated top-down view of a badminton hall after the finals: third, second and first are given their prizes",
+};
+
+interface Engine {
+  open: (stage: Stage, changing: boolean) => void;
+  pause: (paused: boolean) => void;
+}
+
+/** The landing page's background: a tournament from above, from registration to the awards. */
 export function HallScene() {
   const panel = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const running = useRef<((paused: boolean) => void) | null>(null);
-  const [caption, setCaption] = useState<Caption>(OPENING_CAPTION);
-  const { paused } = useHallMotion();
+  const engine = useRef<Engine | null>(null);
+  const { paused, opening, showing, reach } = useHallControls();
 
   useEffect(() => {
     const frame = panel.current;
     const screen = canvas.current;
     if (!frame || !screen) return;
-    const hall = createHall(SEED);
-    for (let k = 0; k < HEAD_START.steps; k++) hall.step(HEAD_START.seconds);
     const renderer = createRenderer(screen, readPalette(frame));
-
-    let shown = OPENING_CAPTION;
+    let hall: Hall | null = null;
+    let sized = false;
     const draw = () => {
-      renderer.draw(hall);
-      const next = captionOf(hall);
-      if (next.clock === shown.clock && next.counts === shown.counts) return;
-      shown = next;
-      setCaption(next);
+      if (hall && sized) renderer.draw(hall);
     };
 
     let request = 0;
@@ -45,7 +55,10 @@ export function HallScene() {
     let still = true;
     const tick = (now: number) => {
       request = requestAnimationFrame(tick);
+      if (!hall) return;
+      const wasPlaying = hall.playing;
       hall.step(last === null ? FIRST_FRAME : Math.min(LONGEST_FRAME, (now - last) / 1000 || FIRST_FRAME));
+      if (hall.playing && !wasPlaying) reach("tournament");
       last = now;
       draw();
     };
@@ -55,43 +68,62 @@ export function HallScene() {
       last = null;
       if (!still && !document.hidden) request = requestAnimationFrame(tick);
     };
-    running.current = (pause) => {
-      still = pause;
-      update();
+
+    let change = 0;
+    const begin = (stage: Stage) => {
+      hall = createHall(SEED, stage);
+      for (let t = 0; t < (still ? STILL_AT : HEAD_START)[stage]; t += STEP) hall.step(STEP);
+      draw();
+    };
+    engine.current = {
+      open(stage, changing) {
+        window.clearTimeout(change);
+        if (!changing) return begin(stage);
+        screen.dataset.changing = "";
+        change = window.setTimeout(() => {
+          begin(stage);
+          delete screen.dataset.changing;
+        }, FADE_MS);
+      },
+      pause(pause) {
+        still = pause;
+        update();
+      },
     };
 
-    // It reports the panel's size as soon as it starts watching, which draws the first frame.
+    // It reports the size as soon as it starts watching, which draws the first frame.
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
       renderer.resize(entry.contentRect.width, entry.contentRect.height, window.devicePixelRatio);
+      sized = true;
       draw();
     });
     observer.observe(frame);
     document.addEventListener("visibilitychange", update);
     return () => {
-      running.current = null;
+      engine.current = null;
+      window.clearTimeout(change);
       cancelAnimationFrame(request);
       observer.disconnect();
       document.removeEventListener("visibilitychange", update);
     };
-  }, []);
+  }, [reach]);
+
+  // Before the stage opens, so that it opens as a still picture where it should.
+  useEffect(() => engine.current?.pause(paused), [paused]);
 
   useEffect(() => {
-    running.current?.(paused);
-  }, [paused]);
+    engine.current?.open(opening.stage, opening.asked > 0);
+    // On a narrow screen the hall is under the text: pressing a button brings it into view.
+    if (opening.asked > 0 && window.matchMedia("(max-width: 960px)").matches) {
+      const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      panel.current?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "center" });
+    }
+  }, [opening]);
 
   return (
-    <div className="hall-wrap">
-      <div ref={panel} role="img" aria-label="Animated top-down view of a ten-court badminton hall during a tournament" className="hall-panel">
-        <canvas ref={canvas} aria-hidden="true" className="hall-canvas" />
-      </div>
-      <div aria-hidden="true" className="hall-caption">
-        <span>
-          <i />
-          <em>{caption.clock}</em>
-        </span>
-        <span>{caption.counts}</span>
-      </div>
+    <div ref={panel} role="img" aria-label={DESCRIPTION[showing]} className="hall-scene">
+      <canvas ref={canvas} aria-hidden="true" className="hall-canvas" />
     </div>
   );
 }
