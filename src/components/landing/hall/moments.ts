@@ -196,6 +196,7 @@ export function createMoments(floor: Floor): Moments {
       [runner.x, runner.y] = beside;
     } else go(runner, [DESK.x + DESK.w / 2, COUNTER_Y], floor.leaveHall);
     yield* until(() => missing.every((w) => w.arrived), 25);
+    floor.say("", 0);
   }
 
   /* someone hurt */
