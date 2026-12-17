@@ -1,4 +1,4 @@
-// The hall from above, at 5 pixels a metre. Along the top: the way in from the
+// The hall from above, its courts at 7 pixels a metre. Along the top: the way in from the
 // left, the control desk, the place for awards, and the order of play. Under
 // them ten courts, two abreast, the bottom two for warming up, with benches at
 // both ends of each. Then the clock and the scoreboard, and the audience on
@@ -6,27 +6,31 @@
 
 export type Point = readonly [number, number];
 
+const PIXELS_PER_METRE = 7;
+export const metres = (n: number): number => n * PIXELS_PER_METRE;
+
 /** A court's playing area, and the cell (its surround) it sits in. */
-export const COURT_LENGTH = 67;
-export const COURT_WIDTH = 31;
-export const CELL_W = 85;
-export const CELL_H = 45;
+export const COURT_LENGTH = 95;
+export const COURT_WIDTH = 43;
+export const CELL_W = 113;
+export const CELL_H = 57;
 const GAP_Y = 5;
 const COLS = 2;
 const ROWS = 5;
 /** The last row of courts is for warming up. */
 export const MATCH_COURTS = COLS * (ROWS - 1);
-/** The net, from the court's left edge. */
-export const NET_X = 33.5;
+/** The net, from the court's left edge; and the middle, from its top. */
+export const NET_X = (COURT_LENGTH - 1) / 2;
+export const COURT_MIDDLE = (COURT_WIDTH - 1) / 2;
 
 /** The stands on either side, deep enough to fade out of sight before they end. */
-export const STAND_ROW = 6;
-export const STAND_ROWS = 32;
+export const STAND_ROW = 8;
+export const STAND_ROWS = 30;
 export const STAND_W = STAND_ROW * STAND_ROWS;
 
 /** Between a side stand and the courts: the wall, a bench, and room to walk past it. */
-const SIDE_W = 17;
-const MIDDLE_W = 52;
+const SIDE_W = 28;
+const MIDDLE_W = 70;
 const COLUMNS: readonly [number, number] = [STAND_W + SIDE_W, STAND_W + SIDE_W + CELL_W + MIDDLE_W];
 export const RIGHT_STAND = COLUMNS[1] + CELL_W + SIDE_W;
 export const HALL_W = RIGHT_STAND + STAND_W;
@@ -53,19 +57,21 @@ export const BELOW = 320;
 /** Across the hall: above the first row of courts, between the rows, and below the last. */
 export const CROSS_AISLES: readonly number[] = [TOP_AISLE, ...Array.from({ length: ROWS - 1 }, (_, r) => rowTop(r + 1) - GAP_Y / 2), COURTS_BOTTOM + 4];
 /** Up and down the hall, on either side of each column of courts, inside the benches. */
-export const OUTER_LANES: readonly [number, number] = [COLUMNS[0] - 5, COLUMNS[1] + CELL_W + 5];
-export const INNER_LANES: readonly [number, number] = [COLUMNS[0] + CELL_W + 4, COLUMNS[1] - 4];
+export const OUTER_LANES: readonly [number, number] = [COLUMNS[0] - 9, COLUMNS[1] + CELL_W + 9];
+export const INNER_LANES: readonly [number, number] = [COLUMNS[0] + CELL_W + 8, COLUMNS[1] - 8];
 
 /** The way in, under the left stand: wide enough for a crowd. */
 export const ENTRANCE = { top: 20, bottom: COURTS_Y - 1 } as const;
 export const DOOR: Point = [STAND_W - 70, 38];
-export const DESK = { x: COLUMNS[0], y: 14, w: 66 } as const;
+export const DESK = { x: COLUMNS[0], y: 14, w: 86 } as const;
+/** The four at the desk: where the first is, and how far apart they are. */
+export const DESK_PLACES = { first: 13, gap: 20 } as const;
 /** Where someone stands to be served at the desk. */
 export const COUNTER_Y = DESK.y + 13;
-export const BOARD = { x: COLUMNS[1] + 10, y: 8, w: 62, h: 22, lines: 6 } as const;
+export const BOARD = { x: COLUMNS[1] + CELL_W - 62, y: 8, w: 62, h: 22, lines: 6 } as const;
 
-/** Four people to a bench. */
-const BENCH_SEATS = 4;
+/** Five people to a bench. */
+const BENCH_SEATS = 5;
 const SEAT_GAP = 7;
 
 export interface BenchPlace {
@@ -82,7 +88,7 @@ export interface BenchPlace {
 
 /** A bench at each end of every court: against the stands outside, back to back in the middle. */
 export const BENCHES: readonly BenchPlace[] = Array.from({ length: ROWS }, (_, row) => {
-  const y = rowTop(row) + 9;
+  const y = rowTop(row) + 11;
   const seatsY = Array.from({ length: BENCH_SEATS }, (_, k) => y + 3 + k * SEAT_GAP);
   const bench = (x: number, seatX: number, facing: 0 | 2, lane: number): BenchPlace => ({ x, y, h: BENCH_SEATS * SEAT_GAP, seatX, seatsY, facing, lane });
   return [
@@ -113,8 +119,8 @@ export type Face = 0 | 2 | 3 | 4 | 5 | 6 | 7;
 export const FORWARD: Readonly<Record<Face, Point>> = { 0: [1, 0], 2: [-1, 0], 3: [0, -1], 4: [1, 1], 5: [-1, 1], 6: [-1, -1], 7: [1, -1] };
 
 /** How much of each corner is cut off, and where the strip of bare floor across the top begins. */
-const CUT = 26;
-const TOP_CUT = 24;
+const CUT = 36;
+export const TOP_CUT = 32;
 export const TOP_EDGE = -14;
 /** Where the clock and the counts begin and end, clear of the cut corners. */
 export const SIGNS_INSET = CUT - 4;
@@ -156,8 +162,8 @@ const SIDES: Readonly<Record<Face, StandSide>> = {
     length: BOTTOM_LENGTH,
     stairs: [
       { at: CUT, slope: -JOIN },
-      { at: BOTTOM_LENGTH / 2 - 36, slope: 0 },
-      { at: BOTTOM_LENGTH / 2 + 36, slope: 0 },
+      { at: BOTTOM_LENGTH / 2 - 50, slope: 0 },
+      { at: BOTTOM_LENGTH / 2 + 50, slope: 0 },
       { at: BOTTOM_LENGTH - CUT, slope: JOIN },
     ],
   },
@@ -180,8 +186,8 @@ export function stairAlong(face: Face, stair: number, depth: number): number {
 }
 
 /** Half a stairway's width, and the room kept clear of seats beside it. */
-const STAIR_HALF = 2;
-const STAIR_CLEAR = 4.5;
+const STAIR_HALF = 3;
+const STAIR_CLEAR = 6;
 
 export interface StandSpot {
   face: Face;
@@ -236,9 +242,9 @@ export const STAND_SEATS: readonly StandSeat[] = ([0, 2, 3, 4, 5, 6, 7] as const
   const { length, stairs } = SIDES[face];
   const reach = face === 0 || face === 2 ? ABOVE : 0;
   for (let row = 0; row < BELOW / STAND_ROW; row++) {
-    const depth = row * STAND_ROW + 3;
-    for (let t = -depth - reach; t < length + depth; t += 5) {
-      const along = t + (row % 2) * 2;
+    const depth = (row + 0.5) * STAND_ROW;
+    for (let t = -depth - reach; t < length + depth; t += 7) {
+      const along = t + (row % 2) * 3;
       const [x, y] = pointInStand(face, along, depth).map(Math.round) as [number, number];
       if (x < 2 || x > HALL_W - 2 || y < 2 - ABOVE || y > HALL_H + BELOW - 2 || inEntrance(x, y, 3)) continue;
       const spot = standAt(x, y);

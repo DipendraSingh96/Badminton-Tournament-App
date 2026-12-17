@@ -49,7 +49,7 @@ function registration(kit: Kit): void {
       kit.addPlayer([DOOR[0] - random.between(0, 14), random.between(ENTRANCE.top + 4, ENTRANCE.bottom - 4)], {
         // Into the hall when the wait is over: until then they are still outside.
         wait: late ? random.between(8, 18) : slow ? random.between(1, 7) : k * 0.1 + random.between(0, 0.9),
-        speed: late ? random.between(52, 62) : slow ? random.between(12, 16) : random.between(26, 42),
+        speed: late ? random.between(60, 72) : slow ? random.between(14, 18) : random.between(32, 48),
         pressing: random.between(DESK.x - 4, DESK.x + DESK.w + 8),
       }),
     );
@@ -99,7 +99,7 @@ function awards(kit: Kit): void {
     kit.after(2 + k * 5, () => {
       const w = players[from]!;
       kit.sign(sign);
-      w.speed = 16;
+      w.speed = 18;
       kit.stroll(w, [AWARDS.receive], (there) => {
         there.dir = 3;
         there.wait = 1;

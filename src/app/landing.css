@@ -72,6 +72,10 @@
 }
 
 .landing-copy {
+  /* Its ends lie over the fading audience: a soft edge of the ground keeps every word clear. */
+  text-shadow:
+    0 0 3px var(--background),
+    0 0 14px var(--background);
   pointer-events: auto;
   display: grid;
   gap: 0;
@@ -98,6 +102,11 @@
   font-size: clamp(17px, 1.4vw, 19px);
   line-height: 1.5;
   animation: landing-rise 0.8s 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.landing-card,
+.landing-cta {
+  text-shadow: none;
 }
 
 .landing-cta {
@@ -233,7 +242,14 @@
   }
 }
 
-@media (max-width: 960px) {
+/* Where each of the hall's pixels is two of the screen's, all of it takes this much height: a shorter window scrolls a little. */
+@media (min-width: 1121px) and (max-resolution: 1.24dppx) {
+  .landing-hero {
+    min-height: max(100svh, 868px);
+  }
+}
+
+@media (max-width: 1120px) {
   .landing-split {
     grid-template-columns: 1fr;
     gap: 28px;

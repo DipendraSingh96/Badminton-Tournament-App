@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BENCHES, CELL_H, CELL_W, COUNTER_Y, COURT_PLACES, COURT_WIDTH, DESK, DOOR, INNER_LANES, MATCH_COURTS, STAND_SEATS, TOP_AISLE, courtAt, inEntrance, standAt, type CourtPlace, type Point } from "./layout";
+import { BENCHES, CELL_H, CELL_W, COUNTER_Y, COURT_LENGTH, COURT_MIDDLE, COURT_PLACES, COURT_WIDTH, DESK, DOOR, INNER_LANES, MATCH_COURTS, MIDDLE_X, NET_X, STAND_SEATS, TOP_AISLE, courtAt, inEntrance, standAt, type CourtPlace, type Point } from "./layout";
 import { createHall, createSeats, isLive, route, signsOf, takeSeat, winsMatch, type Hall, type Walker } from "./sim";
 import { spotOf } from "./sprites";
 
@@ -19,13 +19,13 @@ const PLACES: Point[] = [
 
 /** And on each court: its corners and middle, and the sides where referees and shuttles stop. */
 const onCourt = (c: CourtPlace): Point[] => [
-  [c.x + 4, c.y - 4],
-  [c.x + 63, c.y + COURT_WIDTH + 4],
+  [c.x + 5, c.y - 4],
+  [c.x + COURT_LENGTH - 5, c.y + COURT_WIDTH + 4],
   [c.x + 2, c.y + 2],
-  [c.x + 65, c.y + 2],
-  [c.x + 33.5, c.y + 15],
-  [c.x + 17.5, c.y + 8],
-  [c.x + 49.5, c.y + 23],
+  [c.x + COURT_LENGTH - 2, c.y + 2],
+  [c.x + NET_X, c.y + COURT_MIDDLE],
+  [c.x + NET_X - 20, c.y + 8],
+  [c.x + NET_X + 20, c.y + COURT_WIDTH - 8],
 ];
 
 /** Does a leg of a way, always straight along or across, touch a box? */
@@ -202,7 +202,7 @@ describe("the stands", () => {
     // All seven sides have people: left, right, bottom, and the four cut corners.
     expect(new Set(STAND_SEATS.map((seat) => seat.face)).size).toBe(7);
     // The floor between the cut corners at the top is bare.
-    expect(standAt(320, -60)).toBeNull();
+    expect(standAt(MIDDLE_X, -60)).toBeNull();
     for (const c of COURT_PLACES) for (const [x, y] of [[c.cellX, c.cellY], [c.cellX + CELL_W, c.cellY + CELL_H]] as const) expect(standAt(x, y)).toBeNull();
     for (const b of BENCHES) expect(standAt(b.x, b.y + b.h)).toBeNull();
   });
@@ -373,7 +373,7 @@ describe("registration", () => {
     const hall = createHall(11, "registration");
     const speeds = hall.walkers.filter((w) => w.pressing !== null).map((w) => w.speed);
     expect(speeds.filter((v) => v > 50).length).toBeGreaterThan(2);
-    expect(speeds.filter((v) => v < 18).length).toBeGreaterThan(2);
+    expect(speeds.filter((v) => v <= 18).length).toBeGreaterThan(2);
     expect(hall.walkers.filter((w) => w.speed > 50).every((w) => w.wait > 5)).toBe(true);
   });
 
@@ -396,7 +396,7 @@ describe("registration", () => {
           const alone = c.players.filter((p) => p.side === 1);
           expect([c.players.length, alone.length]).toEqual([3, 1]);
           expect(alone[0]!.puzzled).toBe(true);
-          if (waits.get(c.n)! > 3 && Math.abs(alone[0]!.x - c.x - 33.5) > 9) farFromNet++;
+          if (waits.get(c.n)! > 3 && Math.abs(alone[0]!.x - c.x - NET_X) > 11) farFromNet++;
           if (c.players.some((p) => p.fedUp)) fedUp.add(c.n);
         }
         if (c.state === "bye") byes.add(c.n);

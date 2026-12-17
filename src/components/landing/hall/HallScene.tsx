@@ -96,7 +96,7 @@ export function HallScene() {
     // It reports the size as soon as it starts watching, which draws the first frame.
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
-      renderer.resize(entry.contentRect.width, entry.contentRect.height, window.devicePixelRatio);
+      renderer.resize(entry.contentRect.width, entry.contentRect.height, window.devicePixelRatio, Number(getComputedStyle(frame).getPropertyValue("--hall-centre")) || 0.5);
       sized = true;
       draw();
     });

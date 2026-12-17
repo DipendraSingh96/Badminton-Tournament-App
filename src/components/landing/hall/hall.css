@@ -7,16 +7,17 @@
   top: 0;
   right: 0;
   bottom: 0;
-  /* From the end of the text's column (see .landing-split) to the edge of the window. */
-  left: calc(50% - min(50%, 740px) + min(40%, 592px));
+  /* Behind the ends of the text, where the audience is still faint; the hall itself is in the clear to the right of it. */
+  left: 34%;
+  --hall-centre: 0.55;
 }
 
 .hall-scene {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(to right, transparent, black 24%, black 76%, transparent);
-  mask-image: linear-gradient(to right, transparent, black 24%, black 76%, transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, rgb(0 0 0 / 0.16) 7%, rgb(0 0 0 / 0.5) 13%, black 20%, black 90%, transparent);
+  mask-image: linear-gradient(to right, transparent, rgb(0 0 0 / 0.16) 7%, rgb(0 0 0 / 0.5) 13%, black 20%, black 90%, transparent);
   animation: hall-appear 0.9s 0.2s both;
 }
 
@@ -40,7 +41,7 @@
   position: absolute;
   z-index: 2;
   top: 22px;
-  left: 50%;
+  left: calc(var(--hall-centre) * 100%);
   display: flex;
   gap: 8px;
   transform: translateX(-50%);
@@ -90,17 +91,10 @@
   }
 }
 
-/* Clear of the pause button. */
-@media (min-width: 961px) and (max-width: 1200px) {
-  .hall-stages {
-    left: 0;
-    transform: none;
-  }
-}
-
 /* Under the text on a narrow screen, from edge to edge. */
-@media (max-width: 960px) {
+@media (max-width: 1120px) {
   .hall-place {
+    --hall-centre: 0.5;
     position: relative;
     inset: auto;
     height: min(88svh, 620px);

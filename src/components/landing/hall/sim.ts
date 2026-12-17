@@ -3,10 +3,13 @@ import {
   BOARD,
   CELL_H,
   COUNTER_Y,
+  COURT_LENGTH,
+  COURT_MIDDLE,
   COURT_PLACES,
   COURT_WIDTH,
   CROSS_AISLES,
   DESK,
+  DESK_PLACES,
   DOOR,
   ENTRANCE,
   INNER_LANES,
@@ -16,6 +19,7 @@ import {
   STAND_SEATS,
   TOP_AISLE,
   courtAt,
+  metres,
   type CourtPlace,
   type Point,
 } from "./layout";
@@ -33,7 +37,7 @@ const MATCH_LEAD = 2;
 const MATCH_CAP = 30;
 
 /** How fast a player moves on court, in pixels a second. */
-const PLAYER_SPEED = 22;
+const PLAYER_SPEED = metres(4.4);
 /** People warming up take it easy: their steps and their shots, next to a match's. */
 const WARM_UP_TEMPO = 0.6;
 /** Seconds of warming up before anyone is called to a match. */
@@ -41,12 +45,12 @@ const WARM_UP_LEAST = 10;
 /** How fast the wave goes round the stands, in radians a second, and how much of them is up at once; and the middle it goes round. */
 const WAVE_SPEED = 1.6;
 const WAVE_REACH = 0.07;
-const WAVE_CENTRE: Point = [MIDDLE_X, 170];
+const WAVE_CENTRE: Point = [MIDDLE_X, 200];
 /** People come into the stands and leave them this far back, and this fast. */
-const BACK_OF_STAND = 150;
-const STAND_PACE: readonly [number, number] = [26, 40];
+const BACK_OF_STAND = 170;
+const STAND_PACE: readonly [number, number] = [28, 42];
 /** Round the desk: how close people stand to one another. */
-const ELBOW_ROOM = 4.8;
+const ELBOW_ROOM = 5;
 /** No more arrivals once this many players are about (those on court aside). */
 const MAX_WAITING_PLAYERS = 22;
 /** Saturday: registration at half past eight, play in full swing at twelve minutes past ten, awards at five. */
@@ -198,14 +202,14 @@ export function takeSeat(seats: readonly Seat[], who: Walker, choose: (free: rea
 type Shot = "clear" | "lift" | "drop" | "net" | "smash" | "drive" | "serve" | "low";
 /** Each shot's time in the air, in seconds, and how high it goes. */
 const SHOTS: Readonly<Record<Shot, readonly [number, number]>> = {
-  clear: [1.3, 14],
-  lift: [1.15, 12],
-  drop: [0.9, 5],
-  net: [0.7, 3],
+  clear: [1.3, metres(2.8)],
+  lift: [1.15, metres(2.4)],
+  drop: [0.9, metres(1)],
+  net: [0.7, metres(0.6)],
   smash: [0.36, 0],
-  drive: [0.5, 2],
-  serve: [1.1, 10],
-  low: [0.7, 3],
+  drive: [0.5, metres(0.4)],
+  serve: [1.1, metres(2)],
+  low: [0.7, metres(0.6)],
 };
 
 export interface Player {
@@ -296,8 +300,9 @@ export const isLive = (c: Court): boolean => !c.warmUp && c.players.length > 0 &
 /** Where a player stands between shots, from the court's corner. */
 function basePosition(doubles: boolean, p: Stance): Point {
   const towards = p.side ? 1 : -1;
-  if (!doubles) return [NET_X + towards * 16, 15];
-  return [NET_X + towards * (p.slot ? 20 : 10), p.slot ? 15 + (p.side ? -6 : 6) : 15 + (p.side ? 6 : -6)];
+  if (!doubles) return [NET_X + towards * metres(3.2), COURT_MIDDLE];
+  // Partners stand one in front of the other, on opposite sides of the middle.
+  return [NET_X + towards * metres(p.slot ? 4 : 2), COURT_MIDDLE + (Boolean(p.side) === Boolean(p.slot) ? -1 : 1) * metres(1.2)];
 }
 
 /* ---------- the hall ---------- */
@@ -421,7 +426,7 @@ export function createHall(seed: number, stage: Stage): Hall {
 
   function addWalker(who: Pick<Walker, "kind" | "x" | "y" | "shirt"> & Partial<Walker>): Walker {
     const w: Walker = {
-      speed: 20,
+      speed: 26,
       step: random.next() * 6,
       dir: 1,
       path: [],
@@ -490,7 +495,7 @@ export function createHall(seed: number, stage: Stage): Hall {
 
   /** Sends someone to a bench: any, or the nearest free to the court they are booked on. */
   function seatPlayer(w: Walker, court?: Court): void {
-    const from = (s: Seat) => Math.abs(s.x - court!.x - 33) + Math.abs(s.y - court!.y - 15);
+    const from = (s: Seat) => Math.abs(s.x - court!.x - NET_X) + Math.abs(s.y - court!.y - COURT_MIDDLE);
     const seat = takeSeat(seats, w, court ? (free) => free.reduce((best, s) => (from(s) < from(best) ? s : best)) : random.pick);
     if (!seat) {
       go(w, DOOR, leaveHall);
@@ -521,7 +526,7 @@ export function createHall(seed: number, stage: Stage): Hall {
     registered++;
     w.wait = 0.4;
     w.then = (done) => {
-      done.speed = 30;
+      done.speed = 38;
       seatPlayer(done, court);
     };
   }
@@ -537,7 +542,7 @@ export function createHall(seed: number, stage: Stage): Hall {
 
   function roam(w: Walker): void {
     const court = random.pick(courts);
-    const x = court.x + random.between(4, 63);
+    const x = court.x + random.between(5, COURT_LENGTH - 5);
     go(w, [x, random.next() < 0.5 ? court.y - 4 : court.y + COURT_WIDTH + 4], (there) => {
       there.wait = random.between(1.5, 4);
       there.then = roam;
@@ -546,8 +551,8 @@ export function createHall(seed: number, stage: Stage): Hall {
 
   function sendCourier(): void {
     const court = random.pick(courts);
-    const w = addWalker({ kind: "volunteer", x: DESK.x + 30, y: COUNTER_Y, shirt: "knockout", tube: true, speed: 24 });
-    go(w, [court.x + 33, court.y + COURT_WIDTH + 4], (there) => {
+    const w = addWalker({ kind: "volunteer", x: DESK.x + DESK.w / 2, y: COUNTER_Y, shirt: "knockout", tube: true, speed: 30 });
+    go(w, [court.x + NET_X, court.y + COURT_WIDTH + 4], (there) => {
       there.tube = false;
       there.wait = 0.8;
       there.then = () => go(there, atCounter(), leaveHall);
@@ -564,7 +569,7 @@ export function createHall(seed: number, stage: Stage): Hall {
         const serving = p.side === c.server;
         // Right court on an even score, left on an odd one; the receiver stands diagonally opposite.
         const lower = serving === (p.side === 0) ? even : !even;
-        at = [NET_X + (p.side ? 1 : -1) * (serving ? 12 : 13), lower ? 23 : 8];
+        at = [NET_X + (p.side ? 1 : -1) * metres(serving ? 2.4 : 2.6), COURT_MIDDLE + metres(lower ? 1.5 : -1.5)];
       }
       p.toX = at[0];
       p.toY = at[1];
@@ -585,21 +590,22 @@ export function createHall(seed: number, stage: Stage): Hall {
 
   function hit(c: Court, hitter: Player, shot: Shot): void {
     const away = hitter.side ? -1 : 1;
-    let toY = random.between(4, 27);
+    const [near, far] = [5, COURT_WIDTH - 6];
+    let toY = random.between(near, far);
     const depth: readonly [number, number] =
-      shot === "clear" || shot === "lift" || shot === "serve" ? [26, 31] : shot === "drop" || shot === "net" || shot === "low" ? [4, 10] : [12, 22];
-    const toX = NET_X + away * random.between(depth[0], depth[1]);
+      shot === "clear" || shot === "lift" || shot === "serve" ? [5.2, 6.2] : shot === "drop" || shot === "net" || shot === "low" ? [0.8, 2] : [2.4, 4.4];
+    const toX = NET_X + away * metres(random.between(depth[0], depth[1]));
     const serve = shot === "serve" || shot === "low";
     if (serve) {
       const even = c.score[c.server] % 2 === 0;
-      toY = (hitter.side === 1) === even ? random.between(17, 27) : random.between(4, 14);
+      toY = (hitter.side === 1) === even ? random.between(COURT_MIDDLE + 3, far) : random.between(near, COURT_MIDDLE - 1);
     }
     // Now and then it goes wide.
     if (random.next() < 0.06 && !serve) toY = random.next() < 0.5 ? -2 : COURT_WIDTH + 2;
     const [seconds, height] = SHOTS[shot];
     const distanceTo = (p: Player) => Math.hypot(p.x - c.x - toX, p.y - c.y - toY);
     const receiver = c.players.filter((p) => p.side !== hitter.side).reduce((a, b) => (distanceTo(a) < distanceTo(b) ? a : b));
-    const reachable = distanceTo(receiver) <= PLAYER_SPEED * seconds * 1.05 + 4;
+    const reachable = distanceTo(receiver) <= PLAYER_SPEED * seconds * 1.05 + metres(0.8);
     const duration = seconds * random.between(0.92, 1.08);
     const reached = reachable && toY >= 0 && toY <= COURT_WIDTH && !(shot === "smash" && random.next() < 0.3);
     c.flight = { fromX: hitter.x - c.x + (hitter.side ? -3 : 3), fromY: hitter.y - c.y + 2, toX, toY, t: 0, duration, height, shot, receiver, hitter, reached };
@@ -623,8 +629,8 @@ export function createHall(seed: number, stage: Stage): Hall {
   function chooseShot(c: Court, p: Player): Shot {
     const fromNet = Math.abs(p.x - c.x - NET_X);
     if (c.rally >= random.whole(5, 14)) return random.next() < 0.6 ? "smash" : "drop";
-    if (fromNet < 12) return random.next() < 0.45 ? "net" : "lift";
-    if (fromNet > 20) return random.pick(["clear", "drop", "smash", "clear", "drop", "drive"] as const);
+    if (fromNet < metres(2.4)) return random.next() < 0.45 ? "net" : "lift";
+    if (fromNet > metres(4)) return random.pick(["clear", "drop", "smash", "clear", "drop", "drive"] as const);
     return random.pick(["drive", "drop", "smash", "lift"] as const);
   }
 
@@ -706,7 +712,7 @@ export function createHall(seed: number, stage: Stage): Hall {
     c.flight = null;
     for (const p of c.players) {
       p.toX = NET_X + (p.side ? 3 : -3);
-      p.toY = 12 + p.slot * 6;
+      p.toY = COURT_MIDDLE - 3 + p.slot * 7;
     }
     after(2.2, () => leaveCourt(c, winner));
   }
@@ -829,8 +835,8 @@ export function createHall(seed: number, stage: Stage): Hall {
         if (p.side === 1) {
           // Up at the net, level with whichever of them is nearer.
           const other = c.players.filter((o) => o.side === 0).reduce((a, b) => (Math.abs(a.x - p.x) < Math.abs(b.x - p.x) ? a : b));
-          p.toX = NET_X + 5;
-          p.toY = clamp(other.y - c.y, 7, 24);
+          p.toX = NET_X + 6;
+          p.toY = clamp(other.y - c.y, 9, COURT_WIDTH - 9);
           p.puzzled = true;
           if (p.moving) return;
           // Now making their case, now a look back for their partner.
@@ -841,7 +847,7 @@ export function createHall(seed: number, stage: Stage): Hall {
         }
         if (!p.moving) {
           p.dir = impatient && Math.sin(time * 1.3 + k * 2) > 0 ? 3 : 0;
-          if (impatient && random.next() < dt * 0.9) [p.toX, p.toY] = [random.between(8, 28), random.between(4, 27)];
+          if (impatient && random.next() < dt * 0.9) [p.toX, p.toY] = [random.between(10, NET_X - 6), random.between(5, COURT_WIDTH - 6)];
         }
         p.fedUp = impatient && !p.moving && Math.sin(time * 5 + k * 1.7) > 0.1;
       });
@@ -907,7 +913,7 @@ export function createHall(seed: number, stage: Stage): Hall {
       if (cheer.t >= 0.05) continue;
       for (const p of crowd) {
         // The stand on that court's side, level with it.
-        const near = p.state === "in" && p.face === (cheer.court.col === 0 ? 0 : 2) && Math.abs(p.y - cheer.court.y - 15) < 34;
+        const near = p.state === "in" && p.face === (cheer.court.col === 0 ? 0 : 2) && Math.abs(p.y - cheer.court.y - COURT_MIDDLE) < 46;
         if (near && random.next() < 0.45) rise(p, random.between(0.4, 0.9));
       }
     }
@@ -1079,7 +1085,7 @@ export function createHall(seed: number, stage: Stage): Hall {
 
   const newLine = (): BoardLine => ({ length: random.whole(20, 44), highlight: 0 });
   const board = Array.from({ length: BOARD.lines }, newLine);
-  const desk: DeskStaff[] = [0, 1, 2, 3].map((k) => ({ x: DESK.x + 9 + k * 14, y: DESK.y - 4, look: 0 }));
+  const desk: DeskStaff[] = [0, 1, 2, 3].map((k) => ({ x: DESK.x + DESK_PLACES.first + k * DESK_PLACES.gap, y: DESK.y - 4, look: 0 }));
   for (const x of INNER_LANES) roam(addWalker({ kind: "referee", x, y: TOP_AISLE, shirt: "muted" }));
 
   const crowd: (Spectator & { bearing: number })[] = [];

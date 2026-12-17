@@ -130,38 +130,66 @@ export function spotOf(p: Spectator): readonly [number, number] {
   return [Math.round(x), Math.round(y)];
 }
 
+/**
+ * One of the audience, the size of anyone else in the hall: shoulders across
+ * the way they face, their back behind, and their head. `x`, `y` is the middle
+ * of their shoulders.
+ */
+function drawSeated(c: CanvasRenderingContext2D, x: number, y: number, face: Spectator["face"], shirt: string, hair: string, arms: boolean): void {
+  const [fx, fy] = FORWARD[face];
+  c.fillStyle = shirt;
+  if (fx && fy) {
+    // At a slant, one step of the slope at a time.
+    for (let i = -1; i <= 1; i++) c.fillRect(x + i * fx, y - i * fy, 1, 1);
+    for (let i = -1; i <= 2; i++) c.fillRect(x + (i - 1) * fx, y - i * fy, 1, 1);
+    for (let i = -1; i <= 1; i++) c.fillRect(x + (i - 1) * fx, y - (i + 1) * fy, 1, 1);
+    c.fillRect(x + 2 * fx, y - fy, 1, 1);
+    c.fillRect(x - fx, y + 2 * fy, 1, 1);
+    if (arms) {
+      c.fillRect(x + 3 * fx, y, 1, 1);
+      c.fillRect(x, y + 3 * fy, 1, 1);
+    }
+    c.fillStyle = hair;
+    c.fillRect(x, y, 1, 1);
+    c.fillRect(x + fx, y, 1, 1);
+    c.fillRect(x, y + fy, 1, 1);
+  } else if (fx) {
+    c.fillRect(x, y - 2, 1, 5);
+    c.fillRect(x - fx, y - 1, 1, 3);
+    c.fillRect(x + fx, y - 1, 1, 3);
+    if (arms) {
+      c.fillRect(x + fx, y - 3, 1, 1);
+      c.fillRect(x + fx, y + 3, 1, 1);
+    }
+    c.fillStyle = hair;
+    c.fillRect(Math.min(x, x + fx), y, 2, 1);
+    c.fillRect(x, y - 1, 1, 1);
+  } else {
+    c.fillRect(x - 2, y, 5, 1);
+    c.fillRect(x - 1, y - fy, 3, 1);
+    c.fillRect(x - 1, y + fy, 3, 1);
+    if (arms) {
+      c.fillRect(x - 3, y + fy, 1, 1);
+      c.fillRect(x + 3, y + fy, 1, 1);
+    }
+    c.fillStyle = hair;
+    c.fillRect(x, Math.min(y, y + fy), 1, 2);
+    c.fillRect(x - 1, y, 1, 1);
+  }
+}
+
 /** Someone in the stands: sitting still, leaning forward, or on their feet with arms out. No time given: sitting still. */
 export function drawSpectator(c: CanvasRenderingContext2D, colours: Palette, p: Spectator, time: number | null): void {
   const still = time === null || p.state !== "in";
-  const step = (still ? 0 : p.up > 0 ? 1 : 0) + (!still && leaning(p, time) ? 1 : 0);
   const cheering = !still && p.up > 0;
+  const step = (cheering ? 1 : 0) + (!still && leaning(p, time) ? 1 : 0);
   const [fx, fy] = FORWARD[p.face];
-  const [seatX, seatY] = spotOf(p);
-  const x = seatX + fx * step;
-  const y = seatY + fy * step;
-  const shirt = colours[p.shirt];
-  c.fillStyle = shirt;
-  if (fx && fy) {
-    // At a slant: shoulders across the way they face, and their back behind.
-    c.fillRect(x + fx, y - fy, 1, 1);
-    c.fillRect(x - fx, y + fy, 1, 1);
-    c.fillRect(Math.min(x, x - fx), Math.min(y, y - fy), 2, 2);
-    if (cheering) {
-      c.fillRect(x + 2 * fx, y, 1, 1);
-      c.fillRect(x, y + 2 * fy, 1, 1);
-    }
-  } else if (fx) {
-    c.fillRect(fx > 0 ? x - 1 : x, y - 1, 2, 3);
-    if (cheering) {
-      c.fillRect(x + fx, y - 2, 1, 1);
-      c.fillRect(x + fx, y + 2, 1, 1);
-    }
-  } else {
-    c.fillRect(x - 1, y - 1, 3, 2);
-    if (cheering) {
-      c.fillRect(x - 2, y - 2, 1, 1);
-      c.fillRect(x + 2, y - 2, 1, 1);
-    }
-  }
-  pixel(c, x, fy && !fx ? y - 1 : y, colours.accentForeground);
+  const [x, y] = spotOf(p);
+  drawSeated(c, x + fx * step, y + fy * step, p.face, colours[p.shirt], colours.accentForeground, cheering);
+}
+
+/** Puts back the empty seat under someone who was sitting still. */
+export function clearSeat(c: CanvasRenderingContext2D, colours: Palette, p: Spectator): void {
+  const seat = standColour(colours, p.row);
+  drawSeated(c, p.x, p.y, p.face, seat, seat, false);
 }
