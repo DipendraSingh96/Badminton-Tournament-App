@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
 import { HallScene } from "@/components/landing/hall/HallScene";
-import { HallControls, PauseMotion, StageButtons } from "@/components/landing/hall/controls";
+import { HallControls, PauseMotion } from "@/components/landing/hall/controls";
 import "./landing.css";
 
 const HEADLINE = "Plan a tournament that fits and pays";
@@ -36,7 +36,6 @@ export default function Home() {
             <p className="landing-sub">
               For badminton organisers: check courts and time, see what it costs, and find the entries you need to break even.
             </p>
-            <StageButtons />
             <aside aria-label="What the planner answers" className="landing-card">
               <ol>
                 <li>

@@ -18,6 +18,10 @@ export interface Palette {
   line: string;
   dim: string;
   floorboard: string;
+  /** The rail between the stands and the floor. */
+  rail: string;
+  /** The edge of a step on the stairways. */
+  stairEdge: string;
   /** A court whose players have been called, and the half that won the point. */
   callWash: string;
   pointWash: string;
@@ -77,6 +81,8 @@ export function paletteFrom(read: (variable: string) => string): Palette {
     line: fade(foreground, 0.72),
     dim: fade(foreground, 0.28),
     floorboard: fade(foreground, 0.018),
+    rail: solid(mix(card, foreground, 0.28)),
+    stairEdge: solid(mix(card, foreground, 0.1)),
     callWash: fade(knockout, 0.1),
     pointWash: fade(accent, 0.1),
     racketEdge: fade(knockout, 0.5),

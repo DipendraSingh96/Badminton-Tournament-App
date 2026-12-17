@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { BENCHES, CELL_H, CELL_W, COUNTER_Y, COURT_PLACES, COURT_WIDTH, DESK, DOOR, INNER_LANES, MATCH_COURTS, TOP_AISLE, courtAt, type CourtPlace, type Point } from "./layout";
-import { createHall, createSeats, route, signsOf, takeSeat, winsMatch, type Hall, type Walker } from "./sim";
+import { BENCHES, CELL_H, CELL_W, COUNTER_Y, COURT_PLACES, COURT_WIDTH, DESK, DOOR, INNER_LANES, MATCH_COURTS, STAND_SEATS, TOP_AISLE, courtAt, inEntrance, standAt, type CourtPlace, type Point } from "./layout";
+import { createHall, createSeats, isLive, route, signsOf, takeSeat, winsMatch, type Hall, type Walker } from "./sim";
+import { spotOf } from "./sprites";
 
 const STEP = 1 / 30;
 const MINUTE = 60 / STEP;
@@ -195,6 +196,79 @@ describe("how players move through the hall", () => {
   });
 });
 
+describe("the stands", () => {
+  it("have every seat in the stands, off the floor and off the way in, with people facing the courts", () => {
+    expect(STAND_SEATS.filter((seat) => inEntrance(seat.x, seat.y) || standAt(seat.x, seat.y)?.face !== seat.face)).toEqual([]);
+    // All seven sides have people: left, right, bottom, and the four cut corners.
+    expect(new Set(STAND_SEATS.map((seat) => seat.face)).size).toBe(7);
+    // The floor between the cut corners at the top is bare.
+    expect(standAt(320, -60)).toBeNull();
+    for (const c of COURT_PLACES) for (const [x, y] of [[c.cellX, c.cellY], [c.cellX + CELL_W, c.cellY + CELL_H]] as const) expect(standAt(x, y)).toBeNull();
+    for (const b of BENCHES) expect(standAt(b.x, b.y + b.h)).toBeNull();
+  });
+
+  const here = (hall: Hall) => hall.crowd.filter((p) => p.state === "in" || p.state === "coming").length / hall.crowd.length;
+
+  it("start nearly empty at registration and fill from the back", () => {
+    const hall = createHall(11, "registration");
+    expect(here(hall)).toBeLessThan(0.15);
+    let least = here(hall);
+    let shrank = 0;
+    for (let k = 0; k < 25 / STEP; k++) {
+      hall.step(STEP);
+      if (here(hall) < least) shrank++;
+      least = here(hall);
+    }
+    expect(shrank).toBe(0);
+    expect(here(hall)).toBeGreaterThan(0.35);
+    expect(here(hall)).toBeLessThan(0.65);
+    expect([...hall.onTheMove].every((p) => p.state === "coming" && p.away > 0)).toBe(true);
+  });
+
+  it("are walked by the stairways and along the rows, never over the seats", () => {
+    expect(STAND_SEATS.filter((seat) => standAt(seat.x, seat.y)!.stair)).toEqual([]);
+    for (const stage of ["registration", "awards"] as const) {
+      const hall = createHall(11, stage);
+      let over = 0;
+      let seen = 0;
+      for (let k = 0; k < 12 / STEP; k++) {
+        hall.step(STEP);
+        if (k % 10) continue;
+        for (const p of hall.onTheMove) {
+          const [x, y] = spotOf(p);
+          const spot = standAt(x, y);
+          seen++;
+          if (!spot || inEntrance(x, y) || !(spot.stair || Math.abs(spot.depth - p.depth) <= 1.5)) over++;
+        }
+      }
+      expect(seen).toBeGreaterThan(1000);
+      expect({ stage, over }).toEqual({ stage, over: 0 });
+    }
+  });
+
+  it("are full mid-tournament", () => {
+    expect(here(createHall(11, "tournament"))).toBe(1);
+  });
+
+  it("empty through the awards, with enough left to cheer the champion", LONG, () => {
+    const hall = createHall(11, "awards");
+    expect(here(hall)).toBeGreaterThan(0.5);
+    expect(here(hall)).toBeLessThan(0.7);
+    let last = here(hall);
+    let grew = 0;
+    let forChampion = 0;
+    for (let k = 0; k < 1.5 * MINUTE; k++) {
+      hall.step(STEP);
+      if (here(hall) > last) grew++;
+      last = here(hall);
+      if (hall.sign === "CHAMPION" && forChampion === 0) forChampion = last;
+    }
+    expect(grew).toBe(0);
+    expect(forChampion).toBeGreaterThan(0.35);
+    expect(last).toBeLessThan(0.15);
+  });
+});
+
 describe("the crowd", () => {
   it("has a wave every six to eight seconds, which comes and goes", LONG, () => {
     const hall = createHall(11, "tournament");
@@ -241,55 +315,102 @@ describe("the hall", () => {
       hall.step(STEP);
       said.add(signsOf(hall).scoreboard.slice(0, 7));
     }
-    expect(signsOf(createHall(11, "tournament"))).toMatchObject({ clock: "SAT 10:12", counts: "8 LIVE · 14 WAITING" });
+    expect(signsOf(createHall(11, "tournament"))).toMatchObject({ clock: "SAT 10:12", counts: "8 LIVE 14 WAITING" });
     for (let n = 1; n <= MATCH_COURTS; n++) expect(said).toContain(`COURT ${n}`);
   });
 });
 
 describe("registration", () => {
-  it("crowds the desk for five to six seconds, then lets people go to the benches one by one, and play begins by itself", () => {
+  const pressing = (hall: Hall) => hall.walkers.filter((w) => w.pressing !== null && w.wait <= 0);
+
+  it("crowds the desk for five to six seconds, then lets people go one by one; 46 of the 48 turn up, and play begins by itself", LONG, () => {
     const hall = createHall(11, "registration");
     expect(hall.courts.every((c) => c.players.length === 0)).toBe(true);
-    const atDesk = (w: Walker) => w.kind === "player" && !w.registered && Math.abs(w.x - DESK.x - DESK.w / 2) < 45 && w.y < TOP_AISLE && w.path.length === 0;
+    expect(hall.expected).toBe(48);
     let first: number | null = null;
     let served: number | null = null;
+    let playedAt: number | null = null;
     let most = 0;
-    const registeredAt: number[] = [];
-    const known = new Set<Walker>();
     let skipped = 0;
-    for (let k = 0; k < 2 * MINUTE && !hall.playing; k++) {
+    let atOnce = 0;
+    let before = 0;
+    for (let k = 0; k < MINUTE; k++) {
       hall.step(STEP);
-      const crowd = hall.walkers.filter(atDesk).length;
-      most = Math.max(most, crowd);
-      if (crowd > 0) first ??= hall.time;
-      for (const w of hall.walkers) {
-        if (w.registered && !known.has(w)) {
-          known.add(w);
-          registeredAt.push(hall.time);
-          served ??= hall.time;
-        }
-        if (w.sitting && !w.registered) skipped++;
-      }
-      for (const c of hall.courts) if (c.called.some((w) => !w.registered)) skipped++;
+      const atDesk = pressing(hall).filter((w) => w.y < COUNTER_Y + 9 && w.x > DESK.x - 6).length;
+      most = Math.max(most, pressing(hall).filter((w) => w.x > DESK.x - 20).length);
+      if (atDesk > 0) first ??= hall.time;
+      if (hall.registered > 0) served ??= hall.time;
+      if (hall.playing) playedAt ??= hall.time;
+      atOnce = Math.max(atOnce, hall.registered - before);
+      before = hall.registered;
+      skipped += hall.walkers.filter((w) => w.sitting && !w.registered).length + hall.courts.filter((c) => c.called.some((w) => !w.registered)).length;
     }
     expect(skipped).toBe(0);
     expect(most).toBeGreaterThan(20);
     expect(served! - first!).toBeGreaterThanOrEqual(5);
     expect(served! - first!).toBeLessThanOrEqual(6.5);
-    // One by one: never two at the same moment, and nobody is hurried.
-    expect(Math.min(...registeredAt.slice(1).map((t, i) => t - registeredAt[i]!))).toBeGreaterThanOrEqual(0);
-    expect(new Set(registeredAt).size).toBeGreaterThan(registeredAt.length * 0.8);
-    expect(hall.playing).toBe(true);
-    expect(hall.time).toBeLessThan(40);
+    expect(atOnce).toBe(1);
+    expect(hall.registered).toBe(46);
+    expect(playedAt!).toBeLessThan(40);
   });
 
-  it("fills every match court, each first match starting from love all", LONG, () => {
+  it("is a huddle, not a formation: nobody stands on anyone, and nobody lines up", () => {
+    const hall = createHall(11, "registration");
+    let closest = Infinity;
+    for (let k = 0; k < 7 / STEP; k++) hall.step(STEP);
+    for (let k = 0; k < 2 / STEP; k++) {
+      hall.step(STEP);
+      const there = pressing(hall).filter((w) => w.patience > 0);
+      there.forEach((a, i) => there.slice(i + 1).forEach((b) => (closest = Math.min(closest, Math.hypot(a.x - b.x, a.y - b.y)))));
+    }
+    expect(closest).toBeGreaterThan(2.5);
+    // Behind the front row, people stand at all sorts of distances from the desk.
+    const depths = pressing(hall).filter((w) => w.x > DESK.x - 20 && w.y > COUNTER_Y + 1).map((w) => Math.round(w.y * 2));
+    expect(new Set(depths).size).toBeGreaterThan(depths.length * 0.5);
+  });
+
+  it("has some come late in a hurry, and some who stroll", () => {
+    const hall = createHall(11, "registration");
+    const speeds = hall.walkers.filter((w) => w.pressing !== null).map((w) => w.speed);
+    expect(speeds.filter((v) => v > 50).length).toBeGreaterThan(2);
+    expect(speeds.filter((v) => v < 18).length).toBeGreaterThan(2);
+    expect(hall.walkers.filter((w) => w.speed > 50).every((w) => w.wait > 5)).toBe(true);
+  });
+
+  it("gives a bye to the two teams whose opponents are a player short, after a wait; every other first match starts from love all", LONG, () => {
     const hall = createHall(11, "registration");
     const started = new Map<number, string>();
-    for (let k = 0; k < 3 * MINUTE; k++) {
+    const waits = new Map<number, number>();
+    const fedUp = new Set<number>();
+    const byes = new Set<number>();
+    const used = new Map<number, number>();
+    let said = 0;
+    let farFromNet = 0;
+    for (let k = 0; k < 4 * MINUTE; k++) {
       hall.step(STEP);
-      for (const c of hall.courts) if (!c.warmUp && c.players.length > 0 && c.knockUp === 0 && !started.has(c.n)) started.set(c.n, c.score.join("-"));
+      if (/^COURT \d {2}BYE$/.test(signsOf(hall).scoreboard)) said++;
+      for (const c of hall.courts) {
+        if (c.state === "waiting") {
+          waits.set(c.n, (waits.get(c.n) ?? 0) + STEP);
+          // The team, and the one on their own: puzzled, and after a moment up at the net on the other side.
+          const alone = c.players.filter((p) => p.side === 1);
+          expect([c.players.length, alone.length]).toEqual([3, 1]);
+          expect(alone[0]!.puzzled).toBe(true);
+          if (waits.get(c.n)! > 3 && Math.abs(alone[0]!.x - c.x - 33.5) > 9) farFromNet++;
+          if (c.players.some((p) => p.fedUp)) fedUp.add(c.n);
+        }
+        if (c.state === "bye") byes.add(c.n);
+        if (isLive(c) && !started.has(c.n)) started.set(c.n, c.score.join("-"));
+        if (isLive(c)) used.set(c.n, hall.time);
+      }
     }
+    expect(byes.size).toBe(2);
+    expect([...waits.keys()].sort()).toEqual([...byes].sort());
+    expect(Math.min(...waits.values())).toBeGreaterThan(7);
+    expect(fedUp).toEqual(byes);
+    expect(said).toBeGreaterThan(0);
+    expect(farFromNet).toBe(0);
+    // The courts with a bye go on to the next teams: none is stuck.
     expect(started.size).toBe(MATCH_COURTS);
     expect(new Set(started.values())).toEqual(new Set(["0-0"]));
   });

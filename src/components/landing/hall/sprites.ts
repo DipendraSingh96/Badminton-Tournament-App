@@ -1,3 +1,4 @@
+import { FORWARD, pointInStand, stairAlong, type StandSeat } from "./layout";
 import type { Palette } from "./palette";
 
 /** A shirt's colour, by its place in the palette. */
@@ -26,6 +27,8 @@ export interface PersonLook {
   prize?: Place | null;
   /** Both arms out, handing something over. */
   giving?: boolean;
+  /** Arms flung out: fed up, or (an umpire) making a call. */
+  arms?: boolean;
 }
 
 type Offset = readonly [number, number];
@@ -70,6 +73,12 @@ export function drawPerson(c: CanvasRenderingContext2D, colours: Palette, atX: n
     dot(1, 3, colours.foreground);
     dot(2, 3, colours.foreground);
   }
+  if (look.arms) {
+    for (const v of [-3, 3]) {
+      dot(0, v, shirt);
+      dot(1, v + Math.sign(v), shirt);
+    }
+  }
   if (look.giving || look.prize) {
     dot(2, -1, shirt);
     dot(2, 1, shirt);
@@ -86,18 +95,18 @@ export function drawPerson(c: CanvasRenderingContext2D, colours: Palette, atX: n
   }
 }
 
-export interface Spectator {
-  x: number;
-  y: number;
-  /** Facing the courts: right from the left stand, left from the right one, up from the bottom. */
-  face: 0 | 2 | 3;
-  /** Which row of the stand, for the colour behind them. */
-  row: number;
+/** Someone in the audience, and their seat. */
+export interface Spectator extends StandSeat {
   shirt: Shirt;
   /** Where they are in their own fidgeting. */
   phase: number;
   /** Seconds left on their feet. */
   up: number;
+  /** In their seat, on the way to it or out by the back, or not here. */
+  state: "in" | "coming" | "going" | "out";
+  /** How far they have still to walk to their seat, or have walked from it. */
+  away: number;
+  speed: number;
 }
 
 export const standColour = (colours: Palette, row: number): string => (row % 2 ? colours.card : colours.inset);
@@ -105,39 +114,54 @@ export const standColour = (colours: Palette, row: number): string => (row % 2 ?
 /** Now and then someone leans forward. */
 const leaning = (p: Spectator, time: number): boolean => Math.sin(time * 2 + p.phase) > 0.96;
 
-/** On their feet or leaning: to be drawn again, over the picture of everyone sitting still. */
-export const stirring = (p: Spectator, time: number): boolean => p.up > 0 || leaning(p, time);
+/** In their seat, but on their feet or leaning: to be drawn again, over the picture of everyone sitting still. */
+export const stirring = (p: Spectator, time: number): boolean => p.state === "in" && (p.up > 0 || leaning(p, time));
 
-/** Takes someone sitting still out of the picture, so they can be drawn moving. */
-export function clearSeat(c: CanvasRenderingContext2D, colours: Palette, p: Spectator): void {
-  c.fillStyle = standColour(colours, p.row);
-  if (p.face === 3) c.fillRect(p.x - 1, p.y - 1, 3, 2);
-  else c.fillRect(p.face === 0 ? p.x - 1 : p.x, p.y - 1, 2, 3);
+/** How far it is from someone's seat along their row to the stairway. */
+export const alongRow = (p: StandSeat): number => stairAlong(p.face, p.stair, p.depth) - p.along;
+
+/** Where someone in the stands is: in their seat, on their way along their row, or on the stairway behind it. */
+export function spotOf(p: Spectator): readonly [number, number] {
+  if (p.state === "in") return [p.x, p.y];
+  const row = alongRow(p);
+  const onStairs = p.away - Math.abs(row);
+  const depth = p.depth + Math.max(0, onStairs);
+  const [x, y] = pointInStand(p.face, onStairs > 0 ? stairAlong(p.face, p.stair, depth) : p.along + Math.sign(row) * p.away, depth);
+  return [Math.round(x), Math.round(y)];
 }
 
 /** Someone in the stands: sitting still, leaning forward, or on their feet with arms out. No time given: sitting still. */
 export function drawSpectator(c: CanvasRenderingContext2D, colours: Palette, p: Spectator, time: number | null): void {
-  const up = time !== null && p.up > 0 ? 1 : 0;
-  const lean = time !== null && leaning(p, time) ? 1 : 0;
-  if (p.face === 3) {
-    const y = p.y - up - lean;
-    c.fillStyle = colours[p.shirt];
-    c.fillRect(p.x - 1, y - 1, 3, 2);
-    pixel(c, p.x, y - 1, colours.accentForeground);
-    if (up) {
-      pixel(c, p.x - 2, y - 2, colours[p.shirt]);
-      pixel(c, p.x + 2, y - 2, colours[p.shirt]);
-    }
-    return;
-  }
-  const forward = p.face === 0 ? 1 : -1;
-  const x = p.x + forward * (up + lean);
+  const still = time === null || p.state !== "in";
+  const step = (still ? 0 : p.up > 0 ? 1 : 0) + (!still && leaning(p, time) ? 1 : 0);
+  const cheering = !still && p.up > 0;
+  const [fx, fy] = FORWARD[p.face];
+  const [seatX, seatY] = spotOf(p);
+  const x = seatX + fx * step;
+  const y = seatY + fy * step;
   const shirt = colours[p.shirt];
   c.fillStyle = shirt;
-  c.fillRect(p.face === 0 ? x - 1 : x, p.y - 1, 2, 3);
-  pixel(c, x, p.y, colours.accentForeground);
-  if (up) {
-    pixel(c, x + forward, p.y - 2, shirt);
-    pixel(c, x + forward, p.y + 2, shirt);
+  if (fx && fy) {
+    // At a slant: shoulders across the way they face, and their back behind.
+    c.fillRect(x + fx, y - fy, 1, 1);
+    c.fillRect(x - fx, y + fy, 1, 1);
+    c.fillRect(Math.min(x, x - fx), Math.min(y, y - fy), 2, 2);
+    if (cheering) {
+      c.fillRect(x + 2 * fx, y, 1, 1);
+      c.fillRect(x, y + 2 * fy, 1, 1);
+    }
+  } else if (fx) {
+    c.fillRect(fx > 0 ? x - 1 : x, y - 1, 2, 3);
+    if (cheering) {
+      c.fillRect(x + fx, y - 2, 1, 1);
+      c.fillRect(x + fx, y + 2, 1, 1);
+    }
+  } else {
+    c.fillRect(x - 1, y - 1, 3, 2);
+    if (cheering) {
+      c.fillRect(x - 2, y - 2, 1, 1);
+      c.fillRect(x + 2, y - 2, 1, 1);
+    }
   }
+  pixel(c, x, fy && !fx ? y - 1 : y, colours.accentForeground);
 }

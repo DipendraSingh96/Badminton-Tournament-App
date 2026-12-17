@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { useHallControls } from "./controls";
+import { StageButtons, useHallControls } from "./controls";
 import "./hall.css";
 import { readPalette } from "./palette";
 import { createRenderer } from "./render";
@@ -11,13 +11,15 @@ import type { Stage } from "./stages";
 /** The same hall every time. */
 const SEED = 11;
 /** Seconds each stage has been going when it opens. */
-const HEAD_START: Readonly<Record<Stage, number>> = { registration: 0.5, tournament: 2, awards: 0.5 };
+const HEAD_START: Readonly<Record<Stage, number>> = { registration: 1, tournament: 2, awards: 0.5 };
 /** And when it is shown as a still picture: the crowd at the desk, and the champion with the cup. */
-const STILL_AT: Readonly<Record<Stage, number>> = { registration: 7, tournament: 2, awards: 19 };
+const STILL_AT: Readonly<Record<Stage, number>> = { registration: 6, tournament: 2, awards: 19 };
 const STEP = 1 / 30;
 /** A frame moves the hall on by this much at most, however late it is. */
 const LONGEST_FRAME = 0.05;
 const FIRST_FRAME = 0.016;
+/** Sixty frames a second is plenty: on a faster screen, the ones in between are let go. */
+const SHORTEST_FRAME_MS = 13;
 /** Half of the change from one stage to another: out, then in (the same as in hall.css). */
 const FADE_MS = 150;
 
@@ -55,7 +57,7 @@ export function HallScene() {
     let still = true;
     const tick = (now: number) => {
       request = requestAnimationFrame(tick);
-      if (!hall) return;
+      if (!hall || (last !== null && now - last < SHORTEST_FRAME_MS)) return;
       const wasPlaying = hall.playing;
       hall.step(last === null ? FIRST_FRAME : Math.min(LONGEST_FRAME, (now - last) / 1000 || FIRST_FRAME));
       if (hall.playing && !wasPlaying) reach("tournament");
@@ -114,16 +116,14 @@ export function HallScene() {
 
   useEffect(() => {
     engine.current?.open(opening.stage, opening.asked > 0);
-    // On a narrow screen the hall is under the text: pressing a button brings it into view.
-    if (opening.asked > 0 && window.matchMedia("(max-width: 960px)").matches) {
-      const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      panel.current?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "center" });
-    }
   }, [opening]);
 
   return (
-    <div ref={panel} role="img" aria-label={DESCRIPTION[showing]} className="hall-scene">
-      <canvas ref={canvas} aria-hidden="true" className="hall-canvas" />
+    <div className="hall-place">
+      <div ref={panel} role="img" aria-label={DESCRIPTION[showing]} className="hall-scene">
+        <canvas ref={canvas} aria-hidden="true" className="hall-canvas" />
+      </div>
+      <StageButtons />
     </div>
   );
 }

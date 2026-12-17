@@ -1,5 +1,5 @@
-import { AWARDS, COUNTER_Y, DESK, DOOR, ENTRANCE, type Point } from "./layout";
-import type { Kit, Walker } from "./sim";
+import { AWARDS, COUNTER_Y, DESK, DOOR, ENTRANCE } from "./layout";
+import type { Court, Kit, Walker } from "./sim";
 
 // The three parts of a tournament the landing page can show, each as how the
 // hall opens and what happens in it by itself. Once play is under way the hall
@@ -7,55 +7,72 @@ import type { Kit, Walker } from "./sim";
 
 export type Stage = "registration" | "tournament" | "awards";
 
-/** How many come in together when registration opens. */
-const FIRST_CROWD = 32;
+/** Players entered, in teams of two; and the two who never come, from two different teams: their place in the order of the first matches. */
+const PLAYERS = 48;
+const ABSENT: readonly number[] = [4 * 2 + 3, 4 * 5 + 3];
 /** Seconds they crowd round the desk before the first of them is dealt with, and between one and the next. */
 const CROWDING = 5.5;
-const ONE_BY_ONE = 0.45;
-const BRISK = 36;
+const ONE_BY_ONE = 0.4;
+/** Of those who come: a few late and in a hurry, and a few who take their time. The rest come in together. */
+const LATE = 6;
+const SLOW = 5;
 
-/** Where people stand round the desk: the middle of the front row first. */
-const CROWD_SPOTS: readonly Point[] = [0, 1, 2, 3].flatMap((row) => {
-  const middle = 5;
-  return Array.from({ length: 11 }, (_, k) => k)
-    .sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle))
-    .map((k): Point => [DESK.x - 10 + k * 8.5 + (row % 2) * 4, COUNTER_Y + row * 6.5]);
-});
-
-/** The doors open on an empty hall: a crowd at the desk, then to the benches one by one. */
+/** The doors open: players press round the desk, and go to the benches one by one; the audience drifts in. */
 function registration(kit: Kit): void {
   const { random } = kit;
   kit.sign("REGISTRATION OPEN");
-  kit.holdArrivals(30);
-  for (const c of kit.courts) {
-    c.fresh = !c.warmUp;
-    c.timer = random.between(0.2, 2);
+  kit.expect(PLAYERS);
+  kit.audience(0.1, { perSecond: 1.5, until: 1 });
+  kit.holdArrivals(90);
+  // The first matches, four to a court, in the order people register; the absent leave a gap in theirs.
+  const places: Court[] = [];
+  const matchCourts = kit.courts.filter((c) => !c.warmUp);
+  matchCourts.forEach((c, m) => {
+    const coming = [0, 1, 2, 3].filter((k) => !ABSENT.includes(m * 4 + k));
+    c.fresh = true;
+    c.due = coming.length;
+    c.timer = random.between(0.2, 1);
+    for (let k = 0; k < coming.length; k++) places.push(c);
+  });
+  const register = (w: Walker) => {
+    const court = places.shift();
+    court?.booked.push(w);
+    kit.register(w, court);
+  };
+
+  const players: Walker[] = [];
+  const coming = PLAYERS - ABSENT.length;
+  for (let k = 0; k < coming; k++) {
+    const late = k >= coming - LATE;
+    const slow = !late && k >= coming - LATE - SLOW;
+    players.push(
+      kit.addPlayer([DOOR[0] - random.between(0, 14), random.between(ENTRANCE.top + 4, ENTRANCE.bottom - 4)], {
+        // Into the hall when the wait is over: until then they are still outside.
+        wait: late ? random.between(8, 18) : slow ? random.between(1, 7) : k * 0.1 + random.between(0, 0.9),
+        speed: late ? random.between(52, 62) : slow ? random.between(12, 16) : random.between(26, 42),
+        pressing: random.between(DESK.x - 4, DESK.x + DESK.w + 8),
+      }),
+    );
   }
-  const crowd: Walker[] = [];
-  let opened = false;
+  const atDesk = (w: Walker) => w.pressing !== null && w.wait <= 0 && w.y < COUNTER_Y + 9 && w.x > DESK.x - 6;
   const serveNext = () => {
-    const next = crowd.shift();
-    if (!next) return;
-    const counter = Math.min(Math.max(next.x, DESK.x + 4), DESK.x + DESK.w - 4);
-    kit.stroll(next, [[counter, COUNTER_Y]], kit.register);
+    const left = players.filter((w) => w.pressing !== null);
+    if (left.length === 0) return;
+    // Whoever has got nearest the desk.
+    const near = left.filter(atDesk).sort((a, b) => a.y - b.y)[0];
+    if (near) register(near);
     kit.after(ONE_BY_ONE, serveNext);
   };
-  CROWD_SPOTS.slice(0, FIRST_CROWD).forEach((spot, k) => {
-    // Several abreast, all the width of the way in.
-    const y = random.between(ENTRANCE.top + 4, ENTRANCE.bottom - 4);
-    const w = kit.addPlayer([DOOR[0] - k * 3, y], { speed: BRISK * random.between(0.9, 1.1) });
-    crowd.push(w);
-    kit.stroll(w, [[spot[0] + random.between(-1.5, 1.5), spot[1] + random.between(-1, 1)]], (there) => {
-      there.dir = 3;
-      if (opened) return;
-      opened = true;
-      kit.after(CROWDING, serveNext);
-    });
-  });
+  const open = () => {
+    if (players.some(atDesk)) kit.after(CROWDING, serveNext);
+    else kit.after(0.1, open);
+  };
+  open();
 }
 
 /** Play in full swing. */
 function tournament(kit: Kit): void {
+  kit.audience(1);
   kit.fillCourts();
   kit.fillSeats(14);
 }
@@ -65,6 +82,7 @@ function awards(kit: Kit): void {
   const { random } = kit;
   kit.close();
   kit.sign("AWARDS");
+  kit.audience(0.58, { perSecond: -0.9, until: 0.12 });
   kit.fillSeats(12);
   for (const at of AWARDS.presenters) kit.addPlayer(at, { kind: "presenter", shirt: "muted", dir: 1 });
   const { x, y, gap, across, deep } = AWARDS.rows;

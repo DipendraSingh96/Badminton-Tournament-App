@@ -24,6 +24,12 @@
   justify-content: space-between;
   gap: 16px;
   padding: 22px clamp(16px, 4vw, 48px);
+  /* The hall's buttons are level with it, in the same strip. */
+  pointer-events: none;
+}
+
+.landing-top > * {
+  pointer-events: auto;
 }
 
 .landing-mark {
@@ -92,12 +98,6 @@
   font-size: clamp(17px, 1.4vw, 19px);
   line-height: 1.5;
   animation: landing-rise 0.8s 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
-}
-
-/* The three parts of a tournament to see in the hall (hall.css has the buttons). */
-.landing-copy .hall-stages {
-  margin-top: 28px;
-  animation: landing-rise 0.8s 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
 .landing-cta {
@@ -247,7 +247,6 @@
 @media (prefers-reduced-motion: reduce) {
   .landing-word,
   .landing-sub,
-  .landing-copy .hall-stages,
   .landing-cta,
   .landing-card {
     animation: none;

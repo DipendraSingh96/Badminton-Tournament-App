@@ -2,13 +2,18 @@
    background: no frame, the full height of the window, fading into the page
    on both sides. Colours are the app's tokens; the page sets the dark theme. */
 
-.hall-scene {
+.hall-place {
   position: absolute;
   top: 0;
   right: 0;
   bottom: 0;
   /* From the end of the text's column (see .landing-split) to the edge of the window. */
   left: calc(50% - min(50%, 740px) + min(40%, 592px));
+}
+
+.hall-scene {
+  position: absolute;
+  inset: 0;
   overflow: hidden;
   -webkit-mask-image: linear-gradient(to right, transparent, black 24%, black 76%, transparent);
   mask-image: linear-gradient(to right, transparent, black 24%, black 76%, transparent);
@@ -30,10 +35,20 @@
   opacity: 0;
 }
 
+/* In the strip of bare floor above the desk, level with the page's top bar. */
 .hall-stages {
+  position: absolute;
+  z-index: 2;
+  top: 22px;
+  left: 50%;
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
+  transform: translateX(-50%);
+}
+
+.hall-stages .hall-button {
+  padding: 10px 14px;
+  font-size: 14px;
 }
 
 /* Secondary: a quiet fill and a hairline, so the page has one yellow button. Solid, as the hall runs behind. */
@@ -75,13 +90,26 @@
   }
 }
 
+/* Clear of the pause button. */
+@media (min-width: 961px) and (max-width: 1200px) {
+  .hall-stages {
+    left: 0;
+    transform: none;
+  }
+}
+
 /* Under the text on a narrow screen, from edge to edge. */
 @media (max-width: 960px) {
-  .hall-scene {
+  .hall-place {
     position: relative;
     inset: auto;
     height: min(88svh, 620px);
     margin-bottom: 24px;
+  }
+  .hall-stages {
+    top: 18px;
+  }
+  .hall-scene {
     -webkit-mask-image: linear-gradient(to right, transparent, black 9%, black 91%, transparent), linear-gradient(to bottom, transparent, black 6%, black 90%, transparent);
     mask-image: linear-gradient(to right, transparent, black 9%, black 91%, transparent), linear-gradient(to bottom, transparent, black 6%, black 90%, transparent);
     -webkit-mask-composite: source-in;
