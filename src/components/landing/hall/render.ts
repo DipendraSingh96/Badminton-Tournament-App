@@ -280,9 +280,15 @@ function context(canvas: HTMLCanvasElement): Context {
   return c;
 }
 
+/** What there is of the stands on either side of the floor, in CSS pixels. */
+export interface Margins {
+  left: number;
+  right: number;
+}
+
 export interface Renderer {
-  /** Fits the canvas to its place, in CSS pixels, with the middle of the hall this share of the way across. Clears it: draw again after. */
-  resize: (width: number, height: number, pixelRatio: number, centre: number) => void;
+  /** Fits the canvas to its place, in CSS pixels, with the middle of the hall this share of the way across; says how much stand that leaves on each side. Clears it: draw again after. */
+  resize: (width: number, height: number, pixelRatio: number, centre: number) => Margins;
   draw: (hall: Hall) => void;
 }
 
@@ -340,6 +346,9 @@ export function createRenderer(canvas: HTMLCanvasElement, colours: Palette): Ren
       c.fillStyle = glow;
       c.fillRect(0, 0, 2 * radius, 2 * radius);
       viewed = "";
+      const from = Math.round(buffer.width * middle - HALL_W / 2);
+      const css = (pixels: number) => Math.max(0, pixels * scale) / (pixelRatio || 1);
+      return { left: css(from + STAND_W), right: css(buffer.width - from - RIGHT_STAND) };
     },
     draw(hall) {
       const moved = hall.takeMoves();

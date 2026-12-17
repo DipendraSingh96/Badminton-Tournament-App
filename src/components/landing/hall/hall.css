@@ -9,15 +9,29 @@
   bottom: 0;
   /* Behind the ends of the text, where the audience is still faint; the hall itself is in the clear to the right of it. */
   left: 34%;
-  --hall-centre: 0.55;
+  --hall-centre: 0.53;
 }
 
 .hall-scene {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(to right, transparent, rgb(0 0 0 / 0.16) 7%, rgb(0 0 0 / 0.5) 13%, black 20%, black 90%, transparent);
-  mask-image: linear-gradient(to right, transparent, rgb(0 0 0 / 0.16) 7%, rgb(0 0 0 / 0.5) 13%, black 20%, black 90%, transparent);
+  /* How far the fade reaches in from each side (the stands' width is set by HallScene.tsx). */
+  --fade-left: min(21%, var(--stand-left, 21%));
+  --fade-right: min(21%, var(--stand-right, 21%));
+  --fade: linear-gradient(
+    to right,
+    transparent,
+    rgb(0 0 0 / 0.16) calc(var(--fade-left) * 0.35),
+    rgb(0 0 0 / 0.5) calc(var(--fade-left) * 0.65),
+    black var(--fade-left),
+    black calc(100% - var(--fade-right)),
+    rgb(0 0 0 / 0.5) calc(100% - var(--fade-right) * 0.65),
+    rgb(0 0 0 / 0.16) calc(100% - var(--fade-right) * 0.35),
+    transparent
+  );
+  -webkit-mask-image: var(--fade);
+  mask-image: var(--fade);
   animation: hall-appear 0.9s 0.2s both;
 }
 
@@ -104,8 +118,8 @@
     top: 18px;
   }
   .hall-scene {
-    -webkit-mask-image: linear-gradient(to right, transparent, black 9%, black 91%, transparent), linear-gradient(to bottom, transparent, black 6%, black 90%, transparent);
-    mask-image: linear-gradient(to right, transparent, black 9%, black 91%, transparent), linear-gradient(to bottom, transparent, black 6%, black 90%, transparent);
+    -webkit-mask-image: var(--fade), linear-gradient(to bottom, transparent, black 6%, black 90%, transparent);
+    mask-image: var(--fade), linear-gradient(to bottom, transparent, black 6%, black 90%, transparent);
     -webkit-mask-composite: source-in;
     mask-composite: intersect;
   }

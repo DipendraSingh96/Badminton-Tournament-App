@@ -130,6 +130,23 @@ export function spotOf(p: Spectator): readonly [number, number] {
   return [Math.round(x), Math.round(y)];
 }
 
+/** Someone facing a corner: as big as the others, rounded, with their head towards the corner. Steps forward along one way, and back along the other. */
+const SLANTED_BODY: readonly Offset[] = [
+  [-1, -1],
+  [-2, 0],
+  [-1, 0],
+  [-2, 1],
+  [-1, 1],
+  [0, 1],
+  [1, 1],
+  [-1, 2],
+  [0, 2],
+];
+const SLANTED_ARMS: readonly Offset[] = [
+  [-1, -2],
+  [2, 1],
+];
+
 /**
  * One of the audience, the size of anyone else in the hall: shoulders across
  * the way they face, their back behind, and their head. `x`, `y` is the middle
@@ -139,16 +156,8 @@ function drawSeated(c: CanvasRenderingContext2D, x: number, y: number, face: Spe
   const [fx, fy] = FORWARD[face];
   c.fillStyle = shirt;
   if (fx && fy) {
-    // At a slant, one step of the slope at a time.
-    for (let i = -1; i <= 1; i++) c.fillRect(x + i * fx, y - i * fy, 1, 1);
-    for (let i = -1; i <= 2; i++) c.fillRect(x + (i - 1) * fx, y - i * fy, 1, 1);
-    for (let i = -1; i <= 1; i++) c.fillRect(x + (i - 1) * fx, y - (i + 1) * fy, 1, 1);
-    c.fillRect(x + 2 * fx, y - fy, 1, 1);
-    c.fillRect(x - fx, y + 2 * fy, 1, 1);
-    if (arms) {
-      c.fillRect(x + 3 * fx, y, 1, 1);
-      c.fillRect(x, y + 3 * fy, 1, 1);
-    }
+    for (const [u, back] of SLANTED_BODY) c.fillRect(x + u * fx, y - back * fy, 1, 1);
+    if (arms) for (const [u, back] of SLANTED_ARMS) c.fillRect(x + u * fx, y - back * fy, 1, 1);
     c.fillStyle = hair;
     c.fillRect(x, y, 1, 1);
     c.fillRect(x + fx, y, 1, 1);

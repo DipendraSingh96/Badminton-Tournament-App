@@ -62,7 +62,8 @@ export const INNER_LANES: readonly [number, number] = [COLUMNS[0] + CELL_W + 8, 
 
 /** The way in, under the left stand: wide enough for a crowd. */
 export const ENTRANCE = { top: 20, bottom: COURTS_Y - 1 } as const;
-export const DOOR: Point = [STAND_W - 70, 38];
+/** The far end of it, out of sight where the stands have faded away: where people come from and go to. */
+export const DOOR: Point = [STAND_W - 190, 38];
 export const DESK = { x: COLUMNS[0], y: 14, w: 86 } as const;
 /** The four at the desk: where the first is, and how far apart they are. */
 export const DESK_PLACES = { first: 13, gap: 20 } as const;

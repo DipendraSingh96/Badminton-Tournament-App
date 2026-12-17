@@ -11,9 +11,9 @@ import type { Stage } from "./stages";
 /** The same hall every time. */
 const SEED = 11;
 /** Seconds each stage has been going when it opens. */
-const HEAD_START: Readonly<Record<Stage, number>> = { registration: 1, tournament: 2, awards: 0.5 };
+const HEAD_START: Readonly<Record<Stage, number>> = { registration: 2.5, tournament: 2, awards: 0.5 };
 /** And when it is shown as a still picture: the crowd at the desk, and the champion with the cup. */
-const STILL_AT: Readonly<Record<Stage, number>> = { registration: 6, tournament: 2, awards: 19 };
+const STILL_AT: Readonly<Record<Stage, number>> = { registration: 8, tournament: 2, awards: 19 };
 const STEP = 1 / 30;
 /** A frame moves the hall on by this much at most, however late it is. */
 const LONGEST_FRAME = 0.05;
@@ -96,7 +96,10 @@ export function HallScene() {
     // It reports the size as soon as it starts watching, which draws the first frame.
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
-      renderer.resize(entry.contentRect.width, entry.contentRect.height, window.devicePixelRatio, Number(getComputedStyle(frame).getPropertyValue("--hall-centre")) || 0.5);
+      const margins = renderer.resize(entry.contentRect.width, entry.contentRect.height, window.devicePixelRatio, Number(getComputedStyle(frame).getPropertyValue("--hall-centre")) || 0.5);
+      // The stands fade out over the same distance on both sides, where there is room, and never over the floor.
+      frame.style.setProperty("--stand-left", `${margins.left}px`);
+      frame.style.setProperty("--stand-right", `${margins.right}px`);
       sized = true;
       draw();
     });
