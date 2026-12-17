@@ -757,7 +757,7 @@ describe("the finals", () => {
       while (hall.walkers.every((w) => !w.prize) && hall.time < wasOver + 60) hall.step(dt);
       expect(hall.time - wasOver).toBeLessThan(26);
       expect(hall.podiumSet).toMatchObject({ laid: 1, line: true });
-      for (let t = 0; t < 25; t += dt) hall.step(dt);
+      for (let t = 0; t < 18; t += dt) hall.step(dt);
       const prizes = (place: number) => new Set(hall.walkers.filter((w) => w.prize === place).map((w) => w.shirt));
       expect([prizes(1), prizes(2), prizes(3)]).toEqual([new Set([hall.podium.first]), new Set([hall.podium.second]), new Set(hall.podium.third)]);
       expect(hall.walkers.filter((w) => w.prize)).toHaveLength(8);
@@ -870,10 +870,32 @@ describe("the day", () => {
     }
   });
 
-  it("ends with the awards", LONG, () => {
-    const hall = createHall(11, "awards");
-    for (let k = 0; k < 8 * MINUTE; k++) hall.step(STEP);
-    expect(hall.over).toBe(false);
+  it("ends when the awards are over: 10 to 15 seconds after the champions have the cup people start to leave, then those who ran it, until the hall is empty", LONG, () => {
+    for (const opening of ["awards", "finals"] as const) {
+      const hall = createHall(11, opening);
+      const run = (until: () => boolean) => {
+        const from = hall.time;
+        while (!until() && hall.time < from + 400) {
+          hall.step(STEP);
+          hall.skip?.();
+        }
+        return hall.time;
+      };
+      const cup = run(() => hall.walkers.some((w) => w.cup));
+      expect(hall.walkers.filter((w) => w.kind === "player")).toHaveLength(48);
+      const leaving = run(() => signsOf(hall).scoreboard === "TOURNAMENT OVER");
+      expect(leaving - cup).toBeGreaterThan(10);
+      expect(leaving - cup).toBeLessThan(15);
+      const playersGone = run(() => hall.walkers.every((w) => w.kind !== "player"));
+      expect(hall.desk.length + hall.walkers.length).toBeGreaterThan(4);
+      const over = run(() => hall.over);
+      expect(over).toBeGreaterThan(playersGone);
+      expect(over - leaving).toBeLessThan(42);
+      expect(hall.walkers).toHaveLength(0);
+      expect(hall.desk).toHaveLength(0);
+      expect(hall.crowd.filter((p) => p.state !== "out")).toHaveLength(0);
+      expect(hall.podiumSet).toEqual({ laid: 0, tableAt: null, line: false });
+    }
   });
 });
 
@@ -885,7 +907,7 @@ describe("awards", () => {
     expect(hall.podiumSet).toMatchObject({ laid: 0, line: false });
     const order: number[] = [];
     let played = 0;
-    for (let k = 0; k < MINUTE; k++) {
+    for (let k = 0; k < 32 / STEP; k++) {
       hall.step(STEP);
       if (hall.courts.some((c) => c.players.length > 0 || c.state !== "empty")) played++;
       for (const w of hall.walkers) if (w.prize && !order.includes(w.prize)) order.push(w.prize);

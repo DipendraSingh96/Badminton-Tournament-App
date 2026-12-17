@@ -519,6 +519,14 @@ export interface Kit {
   following: boolean;
   /** From here on it is the awards. */
   toAwards: () => PodiumSet;
+  /** Everyone left in the stands goes home, the last of them setting off after so many seconds. */
+  emptyStands: (seconds: number) => void;
+  /** The desk packs up: those behind it come round, to leave with the referees. */
+  closeDesk: () => Walker[];
+  /** This part of the tournament is over. */
+  finish: () => void;
+  /** Is anybody still in the hall? */
+  anyoneLeft: () => boolean;
   /** Offers to skip ahead: whoever shows the hall does it when the picture has faded out. */
   offerSkip: (skip: () => void) => void;
   /** Puts a match at a score, everyone in place for the next serve. */
@@ -602,6 +610,7 @@ export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST
   let caption: string | null = null;
   let skip: (() => void) | null = null;
   let podium = lastFour;
+  let finished = false;
   const podiumSet: PodiumSet = { laid: 0, tableAt: null, line: false };
   /** Seconds since play began. */
   let playedFor = 0;
@@ -1785,6 +1794,18 @@ export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST
       for (const c of courts) c.umpire = false;
       return podiumSet;
     },
+    emptyStands: (seconds) => {
+      audience.rate = -(audience.here / crowd.length / seconds) * 100;
+      audience.until = 0;
+    },
+    closeDesk: () => {
+      const staff = desk.splice(0).map(({ x, y }) => addWalker({ kind: "volunteer", x, y, shirt: "muted" }));
+      return [...staff, ...walkers.filter((w) => w.kind === "referee")];
+    },
+    finish: () => {
+      finished = true;
+    },
+    anyoneLeft: () => walkers.some((w) => !w.gone) || crowd.some((p) => p.state !== "out"),
     putAt,
     thinOut: (perSecond, until) => {
       audience.rate = -perSecond;
@@ -1854,7 +1875,7 @@ export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST
     },
     get over() {
       // A matter of time, but not in the middle of something.
-      return playedFor >= (PLAY_FOR[stage] ?? Infinity) && moments.quiet;
+      return finished || (playedFor >= (PLAY_FOR[stage] ?? Infinity) && moments.quiet);
     },
     get lastWave() {
       return lastWave;

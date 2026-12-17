@@ -308,7 +308,8 @@ export interface Margins {
 export interface Renderer {
   /** Fits the canvas to its place, in CSS pixels, with the middle of the hall this share of the way across; says where that puts it. Clears it: draw again after. */
   resize: (width: number, height: number, pixelRatio: number, centre: number) => Margins;
-  draw: (hall: Hall) => void;
+  /** How dark it is: 0 with the lights on, 1 for black. */
+  draw: (hall: Hall, dark: number) => void;
 }
 
 /**
@@ -370,7 +371,7 @@ export function createRenderer(canvas: HTMLCanvasElement, colours: Palette): Ren
       const css = (pixels: number) => Math.max(0, pixels * scale) / (pixelRatio || 1);
       return { left: css(from + STAND_W), right: css(buffer.width - from - RIGHT_STAND), top: css(above) };
     },
-    draw(hall) {
+    draw(hall, dark) {
       const moved = hall.takeMoves();
       if (hall !== pictured) {
         seated.c.drawImage(empty.made, 0, HALL_TOP);
@@ -403,6 +404,11 @@ export function createRenderer(canvas: HTMLCanvasElement, colours: Palette): Ren
       screen.drawImage(buffer, 0, 0, buffer.width * scale, buffer.height * scale);
       // The lights over each court.
       for (const court of hall.courts) screen.drawImage(light, (ox + court.x + NET_X - LIGHT_RADIUS) * scale, (oy + court.y + COURT_MIDDLE - LIGHT_RADIUS) * scale);
+      if (dark > 0) {
+        // The hall only, from wall to wall: the page round it stays as it is.
+        screen.fillStyle = `rgba(0, 0, 0, ${Math.min(1, dark)})`;
+        screen.fillRect(ox * scale, (oy + HALL_TOP) * scale, HALL_W * scale, HALL_H * scale);
+      }
     },
   };
 }
