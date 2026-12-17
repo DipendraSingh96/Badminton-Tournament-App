@@ -135,7 +135,7 @@ export const AWARDS = {
     [MIDDLE_X + 16, 26],
     [MIDDLE_X + 25, 26],
   ],
-  rows: { x: MIDDLE_X - 44, y: 36, gap: 8, across: 12, deep: 2 },
+  rows: { x: MIDDLE_X - 94, y: 36, gap: 8, across: 24, deep: 2 },
 } as const;
 
 /** Places for two to stand and watch, next to each other, from a court's corner. */
@@ -173,7 +173,7 @@ export const WATCH_FROM = {
   ]),
   // With a second row behind, for the final.
   above: [...ALONG(-FROM_THE_SIDELINE - 2, [22, 62, 2, 82]), ...ALONG(-FROM_THE_SIDELINE - 14, [18, 68, -2])],
-  below: ALONG(COURT_WIDTH - 1 + FROM_THE_SIDELINE, [22, 62, 2, 82, 42]),
+  below: [...ALONG(COURT_WIDTH - 1 + FROM_THE_SIDELINE, [22, 62, 2, 82, 42]), ...ALONG(COURT_WIDTH - 1 + FROM_THE_SIDELINE + 12, [12, 72, 32])],
 } as const;
 
 /** Where the clock and the counts begin and end. */

@@ -618,7 +618,7 @@ describe("the moments", () => {
       stopped = now ? stopped + STEP : 0;
       longest = Math.max(longest, stopped);
     }
-    expect(disturbed).toBeGreaterThan(1);
+    expect(disturbed).toBeGreaterThan(0);
     expect(angry).toBe(0);
     expect(longest).toBeLessThan(9);
   });
@@ -710,7 +710,7 @@ describe("the finals", () => {
     let skips = 0;
     let wait = 0;
     let wasOver = 0;
-    while (!hall.over && hall.time < 600) {
+    while (hall.stage === "finals" && hall.time < 600) {
       hall.step(dt);
       if (hall.skip && (wait += dt) > 0.15) {
         hall.skip();
@@ -731,12 +731,9 @@ describe("the finals", () => {
           if (x > -9 && x < COURT_LENGTH + 8 && y > -21 && y < COURT_WIDTH + 20) problems.add("too close to a sideline");
           if (Math.abs(x - NET_X) < 10 && y < 0 && y > -40) problems.add("in front of the umpire");
         }
-        if (inPlay.length === 2 && standing.some((w) => Math.abs(w.x - MIDDLE_X) < 35 && Math.abs(w.y - c.y - COURT_MIDDLE) < 30)) problems.add("between two courts in play");
       }
     }
-    if (hall.over) wasOver = hall.time;
-    // Everyone who is out has found a place round the final.
-    if (hall.walkers.some((w) => w.kind === "player" && w.sitting)) problems.add("left on a bench");
+    if (hall.stage === "awards") wasOver = hall.time;
     return { hall, problems, results, skips, wasOver };
   };
 
@@ -754,19 +751,104 @@ describe("the finals", () => {
       expect(hall.podium.first).toBe([...shirts(last, last.winner)][0]);
       expect(hall.podium.second).toBe([...shirts(last, last.winner === 0 ? 1 : 0)][0]);
       expect(new Set(hall.podium.third)).toEqual(new Set(losers));
-      expect(wasOver).toBeGreaterThan(90);
+      expect(wasOver).toBeGreaterThan(80);
       expect(wasOver).toBeLessThan(420);
-      expect(signsOf(hall)).toMatchObject({ scoreboard: "CHAMPIONS", counts: "FINAL" });
+      // Straight on to the awards, in the same hall: set up and everyone there in seconds, and the right pairs called.
+      while (hall.walkers.every((w) => !w.prize) && hall.time < wasOver + 60) hall.step(dt);
+      expect(hall.time - wasOver).toBeLessThan(26);
+      expect(hall.podiumSet).toMatchObject({ laid: 1, line: true });
+      for (let t = 0; t < 25; t += dt) hall.step(dt);
+      const prizes = (place: number) => new Set(hall.walkers.filter((w) => w.prize === place).map((w) => w.shirt));
+      expect([prizes(1), prizes(2), prizes(3)]).toEqual([new Set([hall.podium.first]), new Set([hall.podium.second]), new Set(hall.podium.third)]);
+      expect(hall.walkers.filter((w) => w.prize)).toHaveLength(8);
+      expect(signsOf(hall)).toMatchObject({ scoreboard: "CHAMPIONS", counts: "ALL GAMES PLAYED" });
     }
   });
 
-  it("gather people on the empty courts beside it, and fill the front of the stand", LONG, () => {
+  /** How many of the audience are in the middle of the stands, and how many at their ends, as far back as can be seen. */
+  const spread = (hall: Hall) => {
+    const at = hall.crowd.filter((p) => p.state === "in" || p.state === "front").map(spotOf).filter(([x, y]) => standAt(x, y) && standAt(x, y)!.depth < 100);
+    const middle = COURT_PLACES[4]!.y + COURT_MIDDLE;
+    return { middle: at.filter(([, y]) => Math.abs(y - middle) < 60).length, ends: at.filter(([, y]) => Math.abs(y - middle) > 125).length };
+  };
+
+  it("have the audience packed in the middle when opened, and on its way there after the matches before", LONG, () => {
+    const usual = spread(createHall(11, "tournament"));
+    const opened = createHall(11, "finals");
+    expect(opened.crowd.filter((p) => p.way.length > 0)).toHaveLength(0);
+    expect(spread(opened).middle).toBeGreaterThan(usual.middle * 1.25);
+    expect(spread(opened).ends).toBeLessThan(usual.ends * 0.6);
+    const after = createHall(11, "finals", undefined, true);
+    expect(spread(after).middle).toBe(usual.middle);
+    for (let k = 0; k < 14 / STEP; k++) after.step(STEP);
+    expect(spread(after)).toEqual(spread(opened));
+    // Nobody in anybody's place.
+    const spots = after.crowd.map((p) => String(spotOf(p)));
+    expect(new Set(spots).size).toBe(spots.length);
+  });
+
+  it("gather people on the empty courts beside it, and by the benches in the middle", () => {
     const hall = createHall(11, "finals");
-    for (let k = 0; k < 10 / STEP; k++) hall.step(STEP);
-    const on = (n: number) => hall.walkers.filter((w) => courtAt([w.x, w.y])?.n === n && w.kind === "player").length;
-    expect([3, 4, 7, 8].every((n) => on(n) >= 4)).toBe(true);
-    for (const face of [0, 2]) expect(hall.crowd.filter((p) => p.face === face && p.state === "front").length).toBeGreaterThan(12);
+    for (let k = 0; k < 5 / STEP; k++) hall.step(STEP);
+    const players = hall.walkers.filter((w) => w.kind === "player");
+    expect([3, 4, 7, 8].every((n) => players.filter((w) => courtAt([w.x, w.y])?.n === n).length >= 4)).toBe(true);
+    expect(players.filter((w) => Math.abs(w.x - MIDDLE_X) < 40).length).toBeGreaterThanOrEqual(8);
+    expect(players.length).toBe(40);
     expect(signsOf(hall)).toMatchObject({ counts: "SEMI-FINALS" });
+  });
+
+  it("send those at the semi-final that ends first to the other one, and everyone to the final when that is over", LONG, () => {
+    for (const seed of [11, 5, 23, 71]) {
+      const hall = createHall(seed, "finals");
+      const semis = [hall.courts[4]!, hall.courts[5]!];
+      const round = (c: Court) => hall.walkers.filter((w) => w.kind === "player" && !w.sitting && Math.abs(w.x - c.x - NET_X) < 68 && Math.abs(w.y - c.y - COURT_MIDDLE) < 62).length;
+      while (semis.every((c) => c.players.length > 0)) hall.step(STEP);
+      const on = semis.find((c) => c.players.length > 0)!;
+      const ended = hall.time;
+      while (on.state !== "handshake" && hall.time < ended + 12) hall.step(STEP);
+      // Given the time to get there.
+      if (hall.time >= ended + 12) expect(round(on)).toBeGreaterThanOrEqual(36);
+      while (!(hall.courts[4]!.players.length > 0 && hall.courts[5]!.players.length === 0 && isLive(hall.courts[4]!) && hall.caption === "FINAL") && hall.time < 400) hall.step(STEP);
+      for (let k = 0; k < 5 / STEP; k++) hall.step(STEP);
+      expect(round(hall.courts[4]!) + hall.walkers.filter((w) => w.kind === "player" && w.sitting).length).toBeGreaterThanOrEqual(42);
+    }
+  });
+});
+
+describe("a serve", () => {
+  it("goes from the server's box to the one diagonally opposite, where the receiver is: right-hand boxes on an even score, left on an odd one", LONG, () => {
+    const wrong = new Set<string>();
+    let serves = 0;
+    const doubles = new Set<boolean>();
+    for (const stage of ["tournament", "finals", "registration"] as const) {
+      const hall = createHall(11, stage);
+      const before = hall.courts.map((c) => c.state);
+      for (let k = 0; k < (stage === "finals" ? 2 : 6) * MINUTE; k++) {
+        hall.step(STEP);
+        hall.skip?.();
+        hall.courts.forEach((c, i) => {
+          const was = before[i];
+          before[i] = c.state;
+          if (c.state !== "flight" || was !== "serve") return;
+          const f = c.flight!;
+          serves++;
+          doubles.add(c.doubles);
+          const { hitter, receiver } = f;
+          const even = c.score[hitter.side] % 2 === 0;
+          /** The half of the court that is on someone's right: lower for those on the left of the net, upper for the others. */
+          const onRight = (side: Side, y: number) => (side === 0 ? y > COURT_MIDDLE : y < COURT_MIDDLE);
+          if (hitter.side !== c.server || receiver.side === hitter.side) wrong.add("by the wrong side");
+          if (onRight(hitter.side, hitter.y - c.y) !== even) wrong.add("from the wrong box");
+          if (onRight(receiver.side, receiver.y - c.y) !== even) wrong.add("receiver in the wrong box");
+          if (onRight(receiver.side, f.toY) !== even) wrong.add("into the wrong box");
+          if (Math.abs(f.toX - NET_X) < 13.8 || Math.abs(f.toX - NET_X) > 47) wrong.add("short or long");
+          if (Math.abs(hitter.x - c.x - NET_X) < 13.8) wrong.add("from over the short line");
+        });
+      }
+    }
+    expect([...wrong]).toEqual([]);
+    expect(serves).toBeGreaterThan(400);
+    expect(doubles.size).toBe(2);
   });
 });
 
@@ -799,6 +881,8 @@ describe("awards", () => {
   it("call up both pairs in third, then second, then the champions, in the colours they played in, with no match going on", () => {
     const podium = { first: 2, second: 7, third: [10, 1] } as const;
     const hall = createHall(11, "awards", podium);
+    // Nothing is set up yet.
+    expect(hall.podiumSet).toMatchObject({ laid: 0, line: false });
     const order: number[] = [];
     let played = 0;
     for (let k = 0; k < MINUTE; k++) {

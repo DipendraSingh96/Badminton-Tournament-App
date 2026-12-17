@@ -1,4 +1,5 @@
-import { AWARDS, COUNTER_Y, DESK, DOOR, ENTRANCE } from "./layout";
+import { awards } from "./awards";
+import { COUNTER_Y, DESK, DOOR, ENTRANCE } from "./layout";
 import { finals } from "./finals";
 import type { Fixture, Kit, Team, Walker } from "./sim";
 import { TEAM_COLOURS, toldApart } from "./palette";
@@ -192,65 +193,6 @@ function tournament(kit: Kit): void {
   kit.audience(1);
   kit.fillCourts();
   kit.fillSeats(14);
-}
-
-/** Play is over: everyone gathers by the desk, and third (two pairs), second and first are called up for their prizes. */
-function awards(kit: Kit): void {
-  const { random, podium } = kit;
-  kit.close();
-  kit.sign("AWARDS");
-  kit.audience(0.58, { perSecond: -0.9, until: 0.12 });
-  for (const at of AWARDS.presenters) kit.addPlayer(at, { kind: "presenter", shirt: "muted", dir: 1 });
-  // In pairs: the last four in the front row, the champions in the middle, and the rest round them.
-  const { x, y, gap, across, deep } = AWARDS.rows;
-  const front = [podium.third[0], null, podium.first, podium.second, null, podium.third[1]];
-  const others = Array.from({ length: TEAM_COLOURS }, (_, k) => k).filter((k) => !front.includes(k));
-  const pairs = Array.from({ length: (across * deep) / 2 }, (_, k): Walker[] => {
-    const shirt = front[k] ?? others[k]!;
-    const team: Team = { shirt, missing: null };
-    const row = Math.floor((k * 2) / across);
-    return [0, 1].map((one) => kit.addPlayer([x + ((k * 2) % across) * gap + one * gap + (row % 2) * 3 - 1, y + row * 8], { dir: 3, registered: true, team, shirt }));
-  });
-  kit.fillSeats(12);
-  const called = (shirt: number) => pairs.find(([w]) => w!.shirt === shirt)!;
-  const calls = [
-    { place: 3, sign: "THIRD PLACE", who: podium.third.flatMap(called), receive: AWARDS.receiveTwo, stand: AWARDS.third },
-    { place: 2, sign: "SECOND PLACE", who: called(podium.second), receive: AWARDS.receive, stand: AWARDS.second },
-    { place: 1, sign: "CHAMPIONS", who: called(podium.first), receive: AWARDS.receive, stand: AWARDS.first },
-  ] as const;
-  calls.forEach(({ place, sign, who, receive, stand }, k) => {
-    kit.after(2 + k * 5, () => {
-      kit.sign(sign);
-      who.forEach((w, n) => {
-        w.speed = 18;
-        kit.stroll(w, [receive[n]!], (there) => {
-          there.dir = 3;
-          there.wait = 1;
-          there.then = () => {
-            there.prize = place;
-            // One of the champions has the cup.
-            there.cup = place === 1 && n === 0;
-            if (n === 0) {
-              kit.handOver();
-              kit.applaud(place === 1 ? 0.8 : 0.5);
-            }
-            there.wait = 1;
-            there.then = () =>
-              kit.stroll(there, [stand[n]!], () => {
-                there.dir = 1;
-              });
-          };
-        });
-      });
-      if (place !== 1) return;
-      // The applause goes on for the champions.
-      const goOn = () => {
-        kit.applaud(0.2);
-        kit.after(random.between(0.8, 1.4), goOn);
-      };
-      kit.after(4, goOn);
-    });
-  });
 }
 
 export const openStage: Readonly<Record<Stage, (kit: Kit) => void>> = { registration, tournament, finals, awards };

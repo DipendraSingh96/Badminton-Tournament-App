@@ -18,6 +18,7 @@ import {
   OUTER_LANES,
   SEAT_GAP,
   STAND_ROW,
+  STAND_ROWS,
   STAND_SEATS,
   TOP_AISLE,
   TOP_WALL,
@@ -28,7 +29,6 @@ import {
   stairsBeside,
   standX,
   type CourtPlace,
-  type Face,
   type Point,
   type StandSeat,
 } from "./layout";
@@ -87,6 +87,9 @@ const PAIRS = 0.4;
 /** For a close finish, this many rows at the front fill up, and people hurry to them. */
 const FRONT_ROWS = 5;
 const HURRY = 1.3;
+/** For the finals they pack in round the middle of the stands: so far back, and so far along on either side. And this many rows can be seen at all. */
+const MIDDLE_ROUND = { deep: 104, along: 112 } as const;
+const ROWS_SEEN = 17;
 const CROWD_SHIRTS: readonly Shirt[] = ["foreground", "green", "knockout", "muted", "inset"];
 
 export type Side = 0 | 1;
@@ -148,10 +151,29 @@ function junctionOf(p: Point, middle = p[1]): Junction {
   }
   const bench = BENCHES.find((b) => b.seatX === p[0] && b.seatsY.includes(p[1]));
   if (bench) return { y: p[1], lanes: [bench.lane] };
+  // In an aisle between two rows of courts: by the lanes on either side.
+  const aisle = CROSS_AISLES.slice(1).find((y) => Math.abs(y - p[1]) < 4);
+  if (aisle !== undefined) {
+    const lanes = OUTER_INNER.find(([left, right]) => p[0] >= left && p[0] <= right) ?? INNER_LANES;
+    return { y: aisle, lanes };
+  }
   return { y: TOP_AISLE, lanes: [] };
 }
 
 const lengthOf = (points: readonly Point[]): number => points.slice(1).reduce((sum, p, i) => sum + Math.abs(p[0] - points[i]![0]) + Math.abs(p[1] - points[i]![1]), 0);
+
+/** How far along a way (straight along or across, leg by leg) a point is, the last time it comes by; null when it doesn't. */
+function distanceTo(way: readonly Point[], [x, y]: Point): number | null {
+  let at: number | null = null;
+  let gone = 0;
+  way.slice(1).forEach((to, k) => {
+    const from = way[k]!;
+    const within = x >= Math.min(from[0], to[0]) && x <= Math.max(from[0], to[0]) && y >= Math.min(from[1], to[1]) && y <= Math.max(from[1], to[1]);
+    if (within) at = gone + Math.abs(x - from[0]) + Math.abs(y - from[1]);
+    gone += lengthOf([from, to]);
+  });
+  return at;
+}
 
 /** Every way from one place to another: out to the nearest aisle, round by the lanes beside the courts, and straight in. */
 function waysBetween(from: Point, to: Point, a: Junction, b: Junction): Point[][] {
@@ -403,8 +425,6 @@ const SHORT_HANDED: readonly Stance[] = [
 /** Is a match under way on a court (not a warm-up, a knock-up or a wait)? */
 export const isLive = (c: Court): boolean => !c.warmUp && c.players.length > 0 && c.knockUp === 0 && c.state !== "waiting" && c.state !== "bye";
 
-const samePlace = (a: Point, b: Point): boolean => a[0] === b[0] && a[1] === b[1];
-
 const unlike = (a: Outfit, b: Outfit): boolean => typeof a !== "number" || typeof b !== "number" || toldApart(a, b);
 
 /** Where a player stands between shots, from the court's corner. */
@@ -436,6 +456,13 @@ export interface Podium {
   first: number;
   second: number;
   third: readonly [number, number];
+}
+
+/** What is set up for the awards: how much of the mat is down (0 to 1), where the table is, and the line people wait behind. */
+export interface PodiumSet {
+  laid: number;
+  tableAt: Point | null;
+  line: boolean;
 }
 
 /** What a stage works the hall with. */
@@ -483,17 +510,22 @@ export interface Kit {
   callTo: (c: Court, home: readonly Walker[], away: readonly Walker[]) => void;
   /** Something on the scoreboard for a while; and what stands in place of the counts. */
   say: (text: string, seconds: number) => void;
-  caption: (text: string) => void;
-  /** The audience beside a court fills this many rows at the front; and goes back, on one side of the hall. */
-  crowdToFront: (c: Court, rows?: number) => void;
-  crowdBack: (face?: Face) => void;
+  caption: (text: string | null) => void;
+  /** The audience packs in round the middle of both stands, level with a court: there already, or on their way. */
+  crowdToMiddle: (c: Court, already: boolean) => void;
+  /** The audience goes home, so many seats in a hundred each second, until it is this full. */
+  thinOut: (perSecond: number, until: number) => void;
+  /** The hall follows straight on from another stage. */
+  following: boolean;
+  /** From here on it is the awards. */
+  toAwards: () => PodiumSet;
   /** Offers to skip ahead: whoever shows the hall does it when the picture has faded out. */
   offerSkip: (skip: () => void) => void;
+  /** Puts a match at a score, everyone in place for the next serve. */
+  putAt: (c: Court, score: Readonly<Score>, server: Side) => void;
   /** Who won, from the finals; or for the awards. */
   podium: Podium;
   won: (podium: Podium) => void;
-  /** This part of the tournament is over. */
-  finish: () => void;
 }
 
 export interface Hall {
@@ -533,6 +565,7 @@ export interface Hall {
   readonly skip: (() => void) | null;
   /** The last four: as they were given, or as the finals have turned out. */
   readonly podium: Podium;
+  readonly podiumSet: Readonly<PodiumSet>;
   /** This part of the tournament is over, and the next can begin. */
   readonly over: boolean;
   step: (dt: number) => void;
@@ -541,7 +574,9 @@ export interface Hall {
 /** The four pairs in the finals, and how it turns out if nobody has watched. */
 export const LAST_FOUR: Podium = { first: 7, second: 10, third: [1, 2] };
 
-export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_FOUR): Hall {
+export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST_FOUR, following = false): Hall {
+  /** The finals turn into the awards. */
+  let stage = opening;
   const random = seededRandom(seed);
   const walkers: Walker[] = [];
   const seats = createSeats();
@@ -567,7 +602,7 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
   let caption: string | null = null;
   let skip: (() => void) | null = null;
   let podium = lastFour;
-  let finished = false;
+  const podiumSet: PodiumSet = { laid: 0, tableAt: null, line: false };
   /** Seconds since play began. */
   let playedFor = 0;
 
@@ -641,12 +676,15 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
     const waits = ways.map(() => 0);
     if (who.length === 2) {
       // Their ways come together at some corner, and part again near the end: first past it is the one with further to go.
-      const [own, other] = ways as [Point[], Point[]];
-      const same = own.findLast((p) => other.some((o) => o[0] === p[0] && o[1] === p[1])) ?? own.at(-1)!;
-      const parts = ways.map((way, k) => {
-        const at = Math.max(0, way.findLastIndex((p) => p[0] === same[0] && p[1] === same[1]));
-        return { before: lengthOf([[who[k]!.x, who[k]!.y], ...way.slice(0, at + 1)]), after: lengthOf(way.slice(at)) };
-      }) as [{ before: number; after: number }, { before: number; after: number }];
+      const whole = ways.map((way, k): Point[] => [[who[k]!.x, who[k]!.y], ...way]);
+      const meeting = whole
+        .flat()
+        .flatMap((p) => {
+          const [one, two] = whole.map((way) => distanceTo(way, p)) as [number | null, number | null];
+          return one === null || two === null ? [] : [[one, two]];
+        })
+        .reduce((best, at) => (Math.min(...at) > Math.min(...best) ? at : best), [0, 0]);
+      const parts = whole.map((way, k) => ({ before: meeting[k]!, after: lengthOf(way) - meeting[k]! })) as [{ before: number; after: number }, { before: number; after: number }];
       const lead = Math.abs(parts[0].after - parts[1].after) > 1 ? Number(parts[1].after > parts[0].after) : Number(parts[1].before < parts[0].before);
       const gap = parts[1 - lead]!.before - parts[lead]!.before - STEP_APART;
       waits[lead] = clamp(gap / pace, 0, LET_CATCH_UP);
@@ -833,17 +871,14 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
   /* rallies */
 
   function placeForServe(c: Court): void {
+    // From the right-hand box on an even score, the left on an odd one, and the receiver is in the box diagonally
+    // opposite: on the same hand, facing the other way. A partner keeps to the other half, further back.
     const even = c.score[c.server] % 2 === 0;
     for (const p of c.players) {
-      let at = basePosition(c.doubles, p);
-      if (!c.doubles || p.slot === 0) {
-        const serving = p.side === c.server;
-        // Right court on an even score, left on an odd one; the receiver stands diagonally opposite.
-        const lower = serving === (p.side === 0) ? even : !even;
-        at = [NET_X + (p.side ? 1 : -1) * metres(serving ? 2.4 : 2.6), COURT_MIDDLE + metres(lower ? 1.5 : -1.5)];
-      }
-      p.toX = at[0];
-      p.toY = at[1];
+      const behind = c.doubles && p.slot === 1;
+      const lower = ((p.side === 0) === even) !== behind;
+      p.toX = NET_X + (p.side ? 1 : -1) * metres(behind ? 4.6 : p.side === c.server ? 2.4 : 2.7);
+      p.toY = COURT_MIDDLE + metres(lower ? 1.5 : -1.5);
     }
   }
 
@@ -864,7 +899,7 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
     const [near, far] = [5, COURT_WIDTH - 6];
     let toY = random.between(near, far);
     const depth: readonly [number, number] =
-      shot === "clear" || shot === "lift" || shot === "serve" ? [5.2, 6.2] : shot === "drop" || shot === "net" || shot === "low" ? [0.8, 2] : [2.4, 4.4];
+      shot === "clear" || shot === "lift" || shot === "serve" ? [5.2, 6.2] : shot === "low" ? [2.2, 3] : shot === "drop" || shot === "net" ? [0.8, 2] : [2.4, 4.4];
     const toX = NET_X + away * metres(random.between(depth[0], depth[1]));
     const serve = shot === "serve" || shot === "low";
     if (serve) {
@@ -875,7 +910,7 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
     if (random.next() < 0.06 && !serve) toY = random.next() < 0.5 ? -2 : COURT_WIDTH + 2;
     const [seconds, height] = SHOTS[shot];
     const distanceTo = (p: Player) => Math.hypot(p.x - c.x - toX, p.y - c.y - toY);
-    const receiver = c.players.filter((p) => p.side !== hitter.side).reduce((a, b) => (distanceTo(a) < distanceTo(b) ? a : b));
+    const receiver = c.players.filter((p) => p.side !== hitter.side && (!serve || p.slot === 0)).reduce((a, b) => (distanceTo(a) < distanceTo(b) ? a : b));
     const reachable = distanceTo(receiver) <= PLAYER_SPEED * seconds * 1.05 + metres(0.8);
     const duration = seconds * random.between(0.92, 1.08);
     const reached = reachable && toY >= 0 && toY <= COURT_WIDTH && !(shot === "smash" && random.next() < 0.3);
@@ -950,7 +985,9 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
     if (c.state === "serve") {
       c.timer -= dt;
       const server = c.players.find((p) => p.side === c.server && (!c.doubles || p.slot === 0));
-      if (c.timer <= 0 && server) {
+      // Not before both are in their boxes.
+      const set = c.players.every((p) => p.slot === 1 || Math.hypot(c.x + p.toX - p.x, c.y + p.toY - p.y) < 1);
+      if (c.timer <= 0 && server && set) {
         c.state = "flight";
         hit(c, server, c.doubles ? "low" : "serve");
       }
@@ -1044,7 +1081,7 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
   function leaveCourt(c: Court, winner: Side): void {
     const { fixture } = c;
     const off = c.players.map((p) => {
-      const w = addPlayer([p.x, p.y], { shirt: p.shirt, registered: true, resting: !fixture && p.side !== winner, team: p.team });
+      const w = addPlayer([p.x, p.y], { shirt: p.shirt, registered: true, resting: !fixture && !c.then && p.side !== winner, team: p.team });
       if (p.hurt) Object.assign(w, { hurt: true, sad: true, speed: 13 });
       return w;
     });
@@ -1328,7 +1365,7 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
   }
 
   function applaud(share: number): void {
-    for (const p of crowd) if (p.state === "in" && random.next() < share) rise(p, random.between(0.4, 1.2));
+    for (const p of crowd) if ((p.state === "in" || (p.state === "front" && p.way.length === 0)) && random.next() < share) rise(p, random.between(0.4, 1.2));
   }
 
   /* the audience coming and going: in this order, so that it fills evenly, and the last in are the first to leave */
@@ -1351,7 +1388,15 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
         stride = 0;
       }
     }
-    if (p.way.length > 0 || !p.returning) return;
+    if (p.way.length > 0) return;
+    if (p.leaving) {
+      p.at = null;
+      p.leaving = false;
+      p.state = "out";
+      onTheMove.delete(p);
+      return;
+    }
+    if (!p.returning) return;
     p.at = null;
     p.returning = false;
     p.state = "in";
@@ -1361,18 +1406,15 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
   }
 
   /** A close finish on a court: those further back beside it come down and fill the front rows, the stairs too. */
-  function crowdToFront(c: Court, rows = FRONT_ROWS): void {
+  function crowdToFront(c: Court): void {
     const face = c.col === 0 ? 0 : 2;
     const [top, bottom] = [c.cellY - 5, c.cellY + CELL_H + 5];
     const beside = (y: number) => y >= top && y <= bottom;
     const free: { depth: number; y: number }[] = [
-      ...spareSeats.filter((s) => s.face === face && s.row < rows && beside(s.y)),
-      ...stairsBeside(top, bottom).flatMap((stair) => Array.from({ length: rows }, (_, row) => ({ depth: (row + 0.5) * STAND_ROW, y: stairHeight(stair) }))),
-    ]
-      // Not where someone has come down to already.
-      .filter((place) => ![...onTheMove].some((p) => p.state === "front" && p.face === face && samePlace(p.way.at(-1) ?? p.at!, [standX(face, place.depth), place.y])))
-      .sort((a, b) => a.depth - b.depth);
-    const behind = crowd.filter((p) => p.state === "in" && p.face === face && p.row >= rows && beside(p.y) && !inEntrance(p.x, p.y)).sort((a, b) => a.row - b.row);
+      ...spareSeats.filter((s) => s.face === face && s.row < FRONT_ROWS && beside(s.y)),
+      ...stairsBeside(top, bottom).flatMap((stair) => Array.from({ length: FRONT_ROWS }, (_, row) => ({ depth: (row + 0.5) * STAND_ROW, y: stairHeight(stair) }))),
+    ].sort((a, b) => a.depth - b.depth);
+    const behind = crowd.filter((p) => p.state === "in" && p.face === face && p.row >= FRONT_ROWS && beside(p.y) && !inEntrance(p.x, p.y)).sort((a, b) => a.row - b.row);
     free.slice(0, behind.length).forEach((place, k) => {
       const p = behind[k]!;
       const stairs = stairHeight(p.stair);
@@ -1384,10 +1426,42 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
     });
   }
 
+  /** For the finals: people from the ends of both stands, as far back as can be seen, pack in round the middle, level with a court, the stairs too. */
+  function crowdToMiddle(c: Court, already: boolean): void {
+    const middle = c.y + COURT_MIDDLE;
+    const near = (depth: number, y: number) => Math.hypot(depth / MIDDLE_ROUND.deep, (y - middle) / MIDDLE_ROUND.along) < 1;
+    for (const face of [0, 2] as const) {
+      const places = [
+        ...spareSeats.filter((s) => s.face === face).map(({ depth, y, stair }) => ({ depth, y, stair })),
+        ...stairsBeside(middle - MIDDLE_ROUND.along, middle + MIDDLE_ROUND.along).flatMap((stair) => Array.from({ length: STAND_ROWS }, (_, row) => ({ depth: (row + 0.5) * STAND_ROW, y: stairHeight(stair), stair }))),
+      ].filter((s) => near(s.depth, s.y));
+      // Those beyond the way in would have to cross it.
+      const coming = crowd
+        .filter((p) => p.state === "in" && p.face === face && p.row < ROWS_SEEN && !near(p.depth, p.y) && (face !== 0 || p.y > ENTRANCE.bottom))
+        // Mostly those with the worst view, from the far ends.
+        .map((p) => ({ p, worst: Math.abs(p.y - middle) * random.between(0.6, 1) }))
+        .sort((a, b) => b.worst - a.worst)
+        .slice(0, places.length)
+        .map(({ p }) => p);
+      // Everyone keeps their order along the stand, so nobody crosses anybody.
+      places.sort((a, b) => a.y - b.y || a.depth - b.depth);
+      coming.sort((a, b) => a.y - b.y || a.depth - b.depth);
+      coming.forEach((p, k) => {
+        const place = places[Math.floor((k * places.length) / coming.length)]!;
+        const x = standX(face, place.depth);
+        const stairs = stairHeight(place.stair);
+        moves.push(p);
+        standing.delete(p);
+        onTheMove.add(p);
+        Object.assign(p, { state: "front", up: 0, returning: false, at: already ? [x, place.y] : [p.x, p.y], way: already ? [] : [[p.x, stairs], [x, stairs], [x, place.y]] });
+      });
+    }
+  }
+
   /** And back to their own seats. */
-  function crowdBack(face?: Face): void {
+  function crowdBack(): void {
     for (const p of onTheMove) {
-      if (p.state !== "front" || p.returning || (face !== undefined && p.face !== face)) continue;
+      if (p.state !== "front" || p.returning) continue;
       const stairs = stairHeight(p.stair);
       p.returning = true;
       p.up = 0;
@@ -1412,6 +1486,15 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
           onTheMove.add(p);
         } else {
           const p = crowd[--audience.here]!;
+          if (p.state === "front") {
+            // Straight out from where they are: by the nearest stairway, to the back.
+            const stairs = stairsBeside(ENTRANCE.bottom, BOTTOM_WALL).map(stairHeight).reduce((a, b) => (Math.abs(a - p.at![1]) < Math.abs(b - p.at![1]) ? a : b));
+            p.leaving = true;
+            p.up = 0;
+            standing.delete(p);
+            p.way = [[p.at![0], stairs], [standX(p.face, BACK_OF_STAND), stairs]];
+            continue;
+          }
           if (p.state === "in") moves.push(p);
           p.state = "going";
           p.up = 0;
@@ -1558,7 +1641,7 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
     }
     // When the wave gets to them, as how far it has run: down the left, then up the right.
     const turn = (seat.face === 0 ? seat.y - TOP_WALL : BOTTOM_WALL - TOP_WALL + BOTTOM_WALL - seat.y) + random.between(-WAVE_RAGGED, WAVE_RAGGED);
-    crowd.push({ ...seat, shirt: random.pick(CROWD_SHIRTS), phase: random.next() * 6, up: 0, state: "out", at: null, way: [], returning: false, away: 0, speed: random.between(...STAND_PACE), turn });
+    crowd.push({ ...seat, shirt: random.pick(CROWD_SHIRTS), phase: random.next() * 6, up: 0, state: "out", at: null, way: [], returning: false, leaving: false, away: 0, speed: random.between(...STAND_PACE), turn });
   }
   const round = [...crowd].sort((a, b) => a.turn - b.turn);
   for (let i = crowd.length - 1; i > 0; i--) {
@@ -1591,6 +1674,14 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
     isBooked: (w) => fixtures.some((f) => f.teams.includes(w.team!)),
   });
 
+  /** A match at a score, everyone in place for the next serve. */
+  function putAt(c: Court, score: Readonly<Score>, server: Side): void {
+    c.score = [...score];
+    c.server = server;
+    resume(c);
+    for (const p of c.players) [p.x, p.y] = [c.x + p.toX, c.y + p.toY];
+  }
+
   function fillCourts(): void {
     for (const c of courts) {
       const steps = Array.from({ length: random.next() < 0.35 ? 4 : 2 }, () => random.next() * 6);
@@ -1606,7 +1697,7 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
       }
       c.timer = random.between(0.2, 2.5);
     }
-    for (const { court, score } of [CLOSE_MATCH, NEARLY_OVER]) courts[court - 1]!.score = [...score];
+    for (const { court, score } of [CLOSE_MATCH, NEARLY_OVER]) putAt(courts[court - 1]!, score, 0);
   }
 
   function fillSeats(people: number): void {
@@ -1675,20 +1766,29 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
     caption: (text) => {
       caption = text;
     },
-    crowdToFront,
-    crowdBack,
+    crowdToMiddle,
     offerSkip: (run) => {
       skip = () => {
         skip = null;
         run();
       };
     },
-    podium,
+    get podium() {
+      return podium;
+    },
     won: (result) => {
       podium = result;
     },
-    finish: () => {
-      finished = true;
+    following,
+    toAwards: () => {
+      stage = "awards";
+      for (const c of courts) c.umpire = false;
+      return podiumSet;
+    },
+    putAt,
+    thinOut: (perSecond, until) => {
+      audience.rate = -perSecond;
+      audience.until = until;
     },
     expect: (players) => {
       expected = players;
@@ -1704,7 +1804,9 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
   });
 
   return {
-    stage,
+    get stage() {
+      return stage;
+    },
     courts,
     fixtures,
     walkers,
@@ -1746,12 +1848,13 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
     get skip() {
       return skip;
     },
+    podiumSet,
     get podium() {
       return podium;
     },
     get over() {
-      // The finals say when they are; before them it is a matter of time, but not in the middle of something.
-      return finished || (playedFor >= (PLAY_FOR[stage] ?? Infinity) && moments.quiet);
+      // A matter of time, but not in the middle of something.
+      return playedFor >= (PLAY_FOR[stage] ?? Infinity) && moments.quiet;
     },
     get lastWave() {
       return lastWave;

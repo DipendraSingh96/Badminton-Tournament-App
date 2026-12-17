@@ -144,9 +144,16 @@ function drawSigns(c: Context, colours: Palette, hall: Hall): void {
 
 /** The place for awards: a mat, and a table with the prizes not given yet. */
 function drawAwards(c: Context, colours: Palette, hall: Hall): void {
-  const { mat, table, rows } = AWARDS;
+  const { mat, rows } = AWARDS;
+  const { laid, tableAt, line } = hall.podiumSet;
   c.fillStyle = colours.mat;
-  c.fillRect(mat.x, mat.y, mat.w, mat.h);
+  c.fillRect(mat.x, mat.y, Math.round(mat.w * laid), mat.h);
+  if (line) {
+    c.fillStyle = colours.dim;
+    for (let x: number = rows.x - 4; x < rows.x + rows.across * rows.gap; x += 4) c.fillRect(x, rows.y - 5, 2, 1);
+  }
+  if (!tableAt) return;
+  const table = { ...AWARDS.table, x: Math.round(tableAt[0]), y: Math.round(tableAt[1]) };
   c.fillStyle = colours.inset;
   c.fillRect(table.x, table.y, table.w, table.h);
   const given = new Set(hall.walkers.map((w) => w.prize));
@@ -156,8 +163,6 @@ function drawAwards(c: Context, colours: Palette, hall: Hall): void {
     c.fillStyle = metals[place];
     c.fillRect(table.x + 4 + k * 9, table.y + 1, place === 1 ? 3 : 2, place === 1 ? 3 : 2);
   });
-  c.fillStyle = colours.dim;
-  for (let x: number = rows.x - 4; x < rows.x + rows.across * rows.gap; x += 4) c.fillRect(x, rows.y - 5, 2, 1);
 }
 
 /** The shuttle: its shadow on the floor, a trail, and itself above. */

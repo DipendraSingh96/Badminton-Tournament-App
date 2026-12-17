@@ -155,8 +155,9 @@ export interface Spectator extends StandSeat {
   /** Gone down to the front for a close finish ("front"): where they are, and the way they still have to go. */
   at: [number, number] | null;
   way: (readonly [number, number])[];
-  /** On their way back from there. */
+  /** On their way back from there; or out of the hall. */
   returning: boolean;
+  leaving: boolean;
   /** How far they have still to walk to their seat, or have walked from it. */
   away: number;
   speed: number;

@@ -1,39 +1,28 @@
-import { COURT_LENGTH, COURT_WIDTH, WATCH_FROM, type PlaceForTwo, type Point } from "./layout";
+import { ceremony } from "./awards";
+import { COURT_LENGTH, COURT_WIDTH, type Point } from "./layout";
 import { TEAM_COLOURS } from "./palette";
-import type { Court, Kit, Score, Team, Walker } from "./sim";
+import { placesRound, roundTheFinal, type Place } from "./places";
+import type { Kit, Score, Team, Walker } from "./sim";
 
 // The last four pairs: two semi-finals side by side in the middle of the hall,
-// then the winners in the final, with everyone else gathered round.
+// then the winners in the final, with everyone else gathered round, and from
+// there straight on to the awards.
 
 const SEMI_FINALS: readonly { court: number; score: Readonly<Score> }[] = [
   { court: 5, score: [18, 16] },
   { court: 6, score: [17, 18] },
 ];
-const FINAL_COURT = 5;
-/** Pairs who are out by now, and have stayed to watch. */
-const PAIRS_WATCHING = 16;
-/** Seconds to sit down before the final, and how many of its points are played before it skips ahead, to what score. */
-const BREATHER = 8;
+/** Seconds to sit down (or stand about) before the final, and how many of its points are played before it skips ahead, to what score. */
+const BREATHER = 6;
 const POINTS_FIRST = 2;
 const SKIP_TO: Readonly<Score> = [18, 17];
-/** Rows at the front of the stand that fill for the final. */
-const ROWS_FOR_THE_FINAL = 9;
 /** Seconds the champions have to themselves. */
-const CELEBRATION = 6;
+const CELEBRATION = 5;
 
-interface Place {
-  court: Court;
-  from: keyof typeof WATCH_FROM;
-  at: PlaceForTwo;
-}
-
-const FACING = { left: 0, right: 2, above: 1, below: 3 } as const;
-const spotsOf = ({ court, at }: Place): Point[] => at.map(([x, y]): Point => [court.x + x, court.y + y]);
-
-/** The places round a court, the best first: an even share of each side in turn. */
-function placesRound(court: Court, sides: readonly Place["from"][]): Place[] {
-  const longest = Math.max(...sides.map((from) => WATCH_FROM[from].length));
-  return Array.from({ length: longest }, (_, k) => sides.flatMap((from) => (WATCH_FROM[from][k] ? [{ court, from, at: WATCH_FROM[from][k] }] : []))).flat();
+/** Two people who are out, and have stayed to watch; with a place, or standing about. */
+interface Onlookers {
+  who: Walker[];
+  place: Place | null;
 }
 
 export function finals(kit: Kit): void {
@@ -43,30 +32,36 @@ export function finals(kit: Kit): void {
   kit.audience(1);
   kit.say("SEMI-FINALS", 4);
   kit.caption("SEMI-FINALS");
-  const court = (n: number) => kit.courts.find((c) => c.n === n)!;
+  const { court: finalCourt, places: round } = roundTheFinal(kit);
   const { first, second, third } = kit.podium;
   const last = [first, third[0], second, third[1]].map((shirt): Team => ({ shirt, missing: null }));
   const semis = SEMI_FINALS.map(({ court: n, score }, k) => {
-    const c = court(n);
+    const c = kit.courts.find((o) => o.n === n)!;
     kit.startAt(c, [last[k * 2]!, last[k * 2 + 1]!], score);
-    kit.crowdToFront(c);
     return c;
   });
+  // Straight from the matches before, the audience is still on its way.
+  kit.crowdToMiddle(finalCourt, !kit.following);
 
-  // The space between the two courts stays clear while both are in play.
-  const [left, right] = semis as [Court, Court];
-  const roundLeft = placesRound(left, ["above", "below", "left"]).slice(0, PAIRS_WATCHING / 2);
-  const roundRight = placesRound(right, ["above", "below", "right"]).slice(0, PAIRS_WATCHING / 2);
+  // On the empty courts above and below, at the far end, and by the benches in the middle.
   const colours = Array.from({ length: TEAM_COLOURS }, (_, k) => k).filter((k) => !last.some((t) => t.shirt === k));
-  const watching = [...roundLeft, ...roundRight].map((place, k) => {
-    const team: Team = { shirt: colours[k % colours.length]!, missing: null };
-    const who = spotsOf(place).map((at) => kit.addPlayer(at, { team, shirt: team.shirt, registered: true, dir: FACING[place.from] }));
-    return { who, place };
-  });
+  const each = colours.length / semis.length;
+  const rings = new Map(semis.map((c, k) => [c, placesRound(c, k === 0 ? ["above", "below", "left", "right"] : ["above", "below", "right", "left"])]));
+  const watching: Onlookers[] = semis.flatMap((c, k) =>
+    rings
+      .get(c)!
+      .slice(0, each)
+      .map((place, n): Onlookers => {
+        const team: Team = { shirt: colours[k * each + n]!, missing: null };
+        return { place, who: place.spots.map((at) => kit.addPlayer(at, { team, shirt: team.shirt, registered: true, dir: place.facing })) };
+      }),
+  );
 
   /** Arms up at every point, for those watching that court. */
-  let cheering: { c: Court; seen: number; left: number }[] = semis.map((c) => ({ c, seen: c.score[0] + c.score[1], left: 0 }));
-  const cheer = () => {
+  let cheering = semis.map((c) => ({ c, seen: c.score[0] + c.score[1], left: 0 }));
+  /** Between matches people stand about, and look this way and that. */
+  let idle = false;
+  const stir = () => {
     for (const one of cheering) {
       const points = one.c.score[0] + one.c.score[1];
       if (points !== one.seen) {
@@ -74,89 +69,116 @@ export function finals(kit: Kit): void {
         one.left = 0.9;
       }
       one.left -= 0.1;
-      watching.filter(({ place }) => place.court === one.c).forEach(({ who }) => who.forEach((w) => (w.cheering = one.left > 0 && w.path.length === 0)));
+      for (const { place, who } of watching) if (place?.court === one.c) for (const w of who) w.cheering = one.left > 0 && w.path.length === 0;
     }
-    kit.after(0.1, cheer);
+    if (idle) for (const { who } of watching) for (const w of who) if (!w.sitting && w.path.length === 0 && random.next() < 0.05) w.dir = random.pick([0, 1, 2, 3] as const);
+    kit.after(0.1, stir);
   };
-  cheer();
+  stir();
 
-  /** To a place to watch from, and stay there. */
-  const goAndWatch = (who: Walker[], place: Place) => {
-    watching.push({ who, place });
-    kit.goTogether(who, spotsOf(place), (w) => {
-      w.dir = FACING[place.from];
+  /** To the best place left round a court; or a bench beside it, if there is none. */
+  function goAndWatch(one: Onlookers, places: readonly Place[], speed: number): void {
+    const place = places.find((p) => !watching.some((o) => o !== one && o.place === p));
+    for (const w of one.who) {
+      kit.standUp(w);
+      Object.assign(w, { cheering: false, speed });
+    }
+    one.place = place ?? null;
+    if (!place) return kit.sit(one.who, places[0]!.court);
+    kit.goTogether(one.who, place.spots, (w) => {
+      w.dir = place.facing;
     });
-  };
+  }
 
   const finalists: Walker[][] = [];
   const out: Walker[][] = [];
-  const round = placesRound(court(FINAL_COURT), ["above", "below", "left", "right"]);
-  const taken = (place: Place) => watching.some((w) => w.place.court === place.court && w.place.at === place.at);
-  semis.forEach((c) => {
+  for (const c of semis) {
+    const other = semis.find((o) => o !== c)!;
     c.then = (winners, losers) => {
-      kit.sit(winners, court(FINAL_COURT));
       finalists.push(winners);
       out.push(losers);
-      for (const w of losers) Object.assign(w, { sad: true, speed: 22 });
-      // Not across the other match: by their own end of the court until it is over.
-      const place = placesRound(c, c === left ? ["left"] : ["right"]).find((p) => !taken(p));
-      if (place) goAndWatch(losers, place);
-      if (finalists.length === semis.length) kit.after(1.5, gather);
+      kit.sit(winners, c);
+      for (const w of losers) Object.assign(w, { sad: true });
+      const beaten: Onlookers = { who: losers, place: null };
+      watching.push(beaten);
+      cheering = cheering.filter((one) => one.c !== c);
+      if (finalists.length === semis.length) {
+        goAndWatch(beaten, rings.get(c)!, 22);
+        standAbout();
+        return;
+      }
+      // The other one is still on: over they go, a few at a time.
+      for (const one of watching.filter((o) => o === beaten || o.place?.court === c)) {
+        kit.after(random.between(0.4, 4), () => {
+          if (!idle) goAndWatch(one, rings.get(other)!, one === beaten ? 24 : random.between(26, 34));
+        });
+      }
     };
-  });
+  }
 
-  /** Everyone makes for the court the final is on. */
-  function gather(): void {
-    kit.caption("FINAL");
-    right.umpire = false;
-    kit.crowdBack(2);
-    kit.crowdToFront(court(FINAL_COURT), ROWS_FOR_THE_FINAL);
-    const moving = watching.filter(({ place }) => place.court !== court(FINAL_COURT));
-    for (const one of moving) {
-      watching.splice(watching.indexOf(one), 1);
-      const place = round.find((p) => !taken(p));
-      for (const w of one.who) Object.assign(w, { cheering: false, speed: 34 });
-      if (place) goAndWatch(one.who, place);
-      else kit.sit(one.who);
+  /** Both semi-finals are over: whoever was on the way to one stops where they are, and everyone waits for the final. */
+  function standAbout(): void {
+    idle = true;
+    for (const one of watching) {
+      for (const w of one.who) w.cheering = false;
+      if (one.who === out.at(-1) || one.who.every((w) => w.path.length === 0)) continue;
+      kit.after(random.between(0.2, 1.4), () => {
+        one.place = null;
+        for (const w of one.who) Object.assign(w, { path: [], then: null, wait: 0 });
+      });
     }
+    kit.after(BREATHER, gather);
+  }
+
+  /** Everyone makes for the court the final is on, and the finalists go on. */
+  function gather(): void {
+    idle = false;
+    kit.caption("FINAL");
+    kit.say("FINAL", 6);
+    for (const c of semis) if (c !== finalCourt) c.umpire = false;
     for (const w of out.flat()) w.sad = false;
-    kit.after(BREATHER, () => {
-      kit.say("FINAL", 6);
-      const c = court(FINAL_COURT);
-      const [home, away] = finalists as [Walker[], Walker[]];
-      c.then = celebrate;
-      // Those still on the way to a bench go from there.
-      kit.callTo(c, home, away);
-      cheering = [{ c, seen: 0, left: 0 }];
-      c.score = [0, 0];
-      play(c);
+    for (const one of watching) if (!one.place || one.place.court !== finalCourt) one.place = null;
+    // The places are the final's own, so those round its court already keep theirs.
+    for (const one of watching) if (one.place) one.place = round.find((p) => p.spots[0]![0] === one.place!.spots[0]![0] && p.spots[0]![1] === one.place!.spots[0]![1]) ?? null;
+    for (const one of watching) {
+      if (one.place) for (const w of one.who) w.dir = one.place.facing;
+      else goAndWatch(one, round, random.between(34, 44));
+    }
+    const [home, away] = finalists as [Walker[], Walker[]];
+    finalCourt.then = celebrate;
+    finalCourt.score = [0, 0];
+    kit.after(1.5, () => {
+      kit.callTo(finalCourt, home, away);
+      cheering = [{ c: finalCourt, seen: 0, left: 0 }];
+      play();
     });
   }
 
   /** The first points, then most of the match is skipped. */
-  function play(c: Court): void {
-    const points = c.score[0] + c.score[1];
-    if (c.knockUp > 0 || c.state === "arriving" || points < POINTS_FIRST || c.state !== "serve") return kit.after(0.1, () => play(c));
+  function play(): void {
+    const c = finalCourt;
+    if (c.knockUp > 0 || c.state !== "serve" || c.score[0] + c.score[1] < POINTS_FIRST) return kit.after(0.1, play);
     const lead = random.next() < 0.5;
     kit.offerSkip(() => {
-      c.score = lead ? [...SKIP_TO] : [SKIP_TO[1], SKIP_TO[0]];
+      kit.putAt(c, lead ? SKIP_TO : [SKIP_TO[1], SKIP_TO[0]], lead ? 0 : 1);
       cheering = [{ c, seen: c.score[0] + c.score[1], left: 0 }];
-      c.server = lead ? 0 : 1;
     });
-    end(c);
+    end();
   }
 
   /** Waits for the last point, and the whole hall gets up. */
-  function end(c: Court): void {
-    if (c.state !== "handshake") return kit.after(0.1, () => end(c));
+  let celebrating = true;
+  function end(): void {
+    if (finalCourt.state !== "handshake") return kit.after(0.1, end);
     cheering = [];
     kit.say("CHAMPIONS", 60);
     const standing = (share: number) => {
+      if (!celebrating) return;
       kit.applaud(share);
       kit.after(random.between(0.5, 0.9), () => standing(0.35));
     };
     standing(0.95);
-    for (const { who } of watching) for (const w of who) Object.assign(w, { cheering: true, mark: "!" });
+    for (const { who } of watching) for (const w of who) if (!w.sitting) Object.assign(w, { cheering: true, mark: "!" });
     kit.after(2.5, () => {
       for (const { who } of watching) for (const w of who) w.mark = null;
     });
@@ -166,17 +188,24 @@ export function finals(kit: Kit): void {
     const shirt = (who: Walker[]) => Number(who[0]!.shirt);
     const thirds = out.map(shirt);
     kit.won({ first: shirt(winners), second: shirt(losers), third: [thirds[0]!, thirds[1]!] });
-    const c = court(FINAL_COURT);
+    const c = finalCourt;
     const middle: Point[] = [-5, 5].map((x) => [c.x + COURT_LENGTH / 2 + x, c.y + COURT_WIDTH / 2]);
     winners.forEach((w, k) => {
       w.speed = 30;
       kit.stroll(w, [middle[k]!], (there) => Object.assign(there, { hopping: true, mark: "!!", dir: 1 }));
     });
+    const away = losers[0]!.x > c.x + COURT_LENGTH / 2 ? 24 : -24;
     for (const w of losers) Object.assign(w, { sad: true, speed: 18 });
-    kit.goTogether(losers, losers.map((w, k): Point => [w.x + (w.x > c.x + COURT_LENGTH / 2 ? 24 : -24), c.y + 14 + k * 11]), (w) => {
-      w.dir = w.x > c.x + COURT_LENGTH / 2 ? 2 : 0;
-      w.sad = false;
+    losers.forEach((w, k) =>
+      kit.stroll(w, [[w.x + away, c.y + 14 + k * 14]], (there) => {
+        there.dir = away > 0 ? 2 : 0;
+        there.sad = false;
+      }),
+    );
+    kit.after(CELEBRATION, () => {
+      celebrating = false;
+      kit.thinOut(1.1, 0.12);
+      ceremony(kit, [winners, losers, ...watching.map(({ who }) => who)]);
     });
-    kit.after(CELEBRATION, kit.finish);
   }
 }
