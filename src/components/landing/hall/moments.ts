@@ -3,12 +3,12 @@ import { isLive, otherSide, type Court, type Flight, type Player, type Seat, typ
 
 // Small things that happen now and then while play is on: a close finish that
 // draws a crowd, a shuttle on the wrong court, a last call for someone who is
-// chatting, someone hurt. The last three take turns, so there is one at a time.
+// chatting, someone hurt. Strays and injuries take turns, so there is one at a time.
 // Each is written as a script that goes on a little with every step.
 
 /** Seconds before the first of each, then between one and the next. */
 const STRAY = { first: 9, every: [26, 34] } as const;
-const LAST_CALL = { first: 15, every: [50, 70] } as const;
+const LAST_CALL = { first: 12, every: [12, 18] } as const;
 const INJURY = { first: 62, every: [105, 135] } as const;
 /** Most people who get up to watch a close finish, and how many stay on the benches. */
 const ONLOOKERS = 12;
@@ -70,8 +70,9 @@ const there = (c: Court, p: Player): boolean => Math.hypot(c.x + p.toX - p.x, c.
 
 export function createMoments(floor: Floor): Moments {
   const { random, courts, go } = floor;
-  /** The one of the three going on; and the close finish, which has a place of its own. */
+  /** The stray or the injury going on; and the last call and the close finish, which have a place of their own. */
   let turn: Script | null = null;
+  let summons: Script[] = [];
   let close: Script | null = null;
   let nailBiter: Court | null = null;
   let toStray: number = STRAY.first;
@@ -81,9 +82,8 @@ export function createMoments(floor: Floor): Moments {
   let injuries = 0;
   /** A shot is on its way to the wrong court. */
   let straying = false;
-
-  /** A last call is due, and only wants a match to be called: the others leave it room for a while. */
-  const lastCallNext = () => toLastCall <= 0 && toLastCall > -35;
+  /** There has been one. */
+  let strayed = false;
 
   /** In the middle of a match, with nothing else the matter. */
   const inPlay = (c: Court) => c !== nailBiter && c.winner === null && c.knockUp === 0 && (c.state === "serve" || c.state === "flight" || c.state === "dead");
@@ -195,7 +195,7 @@ export function createMoments(floor: Floor): Moments {
     };
     yield* chat(() => false, 2);
     floor.say(`COURT ${c.n}  LAST CALL`, 10);
-    const runner = floor.addVolunteer({ mark: "!" });
+    const runner = floor.addVolunteer({ mark: "LAST CALL" });
     let found = false;
     const seat = missing[0]?.seat;
     const beside: Point = seat ? [seat.x + (seat.dir === 0 ? 5 : -5), seat.y] : [c.x - 6, c.y + COURT_MIDDLE];
@@ -345,7 +345,7 @@ export function createMoments(floor: Floor): Moments {
 
   return {
     get quiet() {
-      return !turn && !close && !straying;
+      return !turn && summons.length === 0 && !close && !straying;
     },
     get nailBiter() {
       return nailBiter;
@@ -362,10 +362,11 @@ export function createMoments(floor: Floor): Moments {
           close.next();
         }
       } else if (close.next(dt).done) close = null;
+      summons = summons.filter((script) => !script.next(dt).done);
 
       if (turn) {
         if (turn.next(dt).done) turn = null;
-      } else if (toInjury <= 0 && !straying && !lastCallNext()) {
+      } else if (toInjury <= 0 && !straying) {
         const able = courts.filter((c) => isLive(c) && inPlay(c) && c.state === "dead");
         if (able.length === 0) return;
         toInjury = random.between(...INJURY.every);
@@ -374,12 +375,15 @@ export function createMoments(floor: Floor): Moments {
       }
     },
     astray(c) {
-      if (turn || straying || toStray > 0 || lastCallNext() || !isLive(c) || c === nailBiter) return null;
+      if (turn || straying || toStray > 0 || !isLive(c) || c === nailBiter) return null;
       const beside = courts.filter((o) => o.col === c.col && Math.abs(o.row - c.row) === 1 && o.players.length > 0 && inPlay(o));
-      if (beside.length === 0) return null;
+      // The first one on to another match: on a warm-up court nobody minds.
+      if (beside.length === 0 || (!strayed && beside.every((o) => o.warmUp))) return null;
+      const on = strayed ? beside : beside.filter((o) => !o.warmUp);
+      strayed = true;
       toStray = random.between(...STRAY.every);
       straying = true;
-      return random.pick(beside);
+      return random.pick(on);
     },
     landed(c, flight) {
       straying = false;
@@ -388,10 +392,11 @@ export function createMoments(floor: Floor): Moments {
       turn.next();
     },
     called(c) {
-      if (turn || straying || toLastCall > 0) return;
+      if (toLastCall > 0) return;
       toLastCall = random.between(...LAST_CALL.every);
-      turn = lastCall(c);
-      turn.next();
+      const script = lastCall(c);
+      script.next();
+      summons.push(script);
     },
   };
 }

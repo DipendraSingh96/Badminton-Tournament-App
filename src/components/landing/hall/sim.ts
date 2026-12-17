@@ -75,11 +75,19 @@ const LET_CATCH_UP = 3;
 const MAX_WAITING_PLAYERS = 22;
 /** Saturday: registration at half past eight, play in full swing at twelve minutes past ten, awards at five. */
 const OPENING_MINUTE: Readonly<Record<Stage, number>> = { registration: 8 * 60 + 30, tournament: 10 * 60 + 12, finals: 15 * 60 + 55, awards: 17 * 60 };
-/** Mid-tournament opens with one match at twenty all, and one nearly over, so that others are soon called. */
-const NEARLY_OVER: { court: number; score: Readonly<Score> } = { court: 2, score: [18, 9] };
-const CLOSE_MATCH: { court: number; score: Readonly<Score> } = { court: 5, score: [20, 20] };
+/** The scores Mid-tournament opens with, court by court: one at twenty all, and the rest so far apart that one ends, and another is called, every half a minute or so. */
+const OPENING_SCORES: readonly Readonly<Score>[] = [
+  [7, 5],
+  [18, 9],
+  [3, 4],
+  [13, 10],
+  [20, 20],
+  [10, 8],
+  [15, 11],
+  [2, 5],
+];
 /** Seconds of play before the finals: longer after registration, for its first two rounds. */
-const PLAY_FOR: Readonly<Partial<Record<Stage, number>>> = { registration: 210, tournament: 180 };
+const PLAY_FOR: Readonly<Partial<Record<Stage, number>>> = { registration: 300, tournament: 270 };
 /** Seconds each court stays on the scoreboard. */
 const SCOREBOARD_TURN = 3;
 /** How many of those who come to play come as a pair, for doubles; the rest play singles. */
@@ -151,6 +159,9 @@ function junctionOf(p: Point, middle = p[1]): Junction {
   }
   const bench = BENCHES.find((b) => b.seatX === p[0] && b.seatsY.includes(p[1]));
   if (bench) return { y: p[1], lanes: [bench.lane] };
+  // Beside a bench, by its lane.
+  const by = BENCHES.find((b) => p[1] >= b.y && p[1] <= b.y + b.h && p[0] >= Math.min(b.seatX, b.lane) && p[0] <= Math.max(b.seatX, b.lane));
+  if (by) return { y: p[1], lanes: [by.lane] };
   // In an aisle between two rows of courts: by the lanes on either side.
   const aisle = CROSS_AISLES.slice(1).find((y) => Math.abs(y - p[1]) < 4);
   if (aisle !== undefined) {
@@ -388,8 +399,9 @@ export interface Court extends CourtPlace {
   score: Score;
   server: Side;
   flight: Flight | null;
-  /** Shots so far in the rally. */
+  /** Shots so far in the rally, and the one that will win it. */
   rally: number;
+  lasts: number;
   /** A warm-up court: how long its players have been at it, in seconds. */
   warmedUp: number;
   /** Which of the day's first matches is on it, or on its way there. */
@@ -625,6 +637,7 @@ export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST
     server: 0,
     flight: null,
     rally: 0,
+    lasts: 1,
     warmedUp: 0,
     fixture: null,
     knockUp: 0,
@@ -906,23 +919,40 @@ export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST
   function hit(c: Court, hitter: Player, shot: Shot): void {
     const away = hitter.side ? -1 : 1;
     const [near, far] = [5, COURT_WIDTH - 6];
-    let toY = random.between(near, far);
     const depth: readonly [number, number] =
       shot === "clear" || shot === "lift" || shot === "serve" ? [5.2, 6.2] : shot === "low" ? [2.2, 3] : shot === "drop" || shot === "net" ? [0.8, 2] : [2.4, 4.4];
-    const toX = NET_X + away * metres(random.between(depth[0], depth[1]));
     const serve = shot === "serve" || shot === "low";
-    if (serve) {
-      const even = c.score[c.server] % 2 === 0;
-      toY = (hitter.side === 1) === even ? random.between(COURT_MIDDLE + 3, far) : random.between(near, COURT_MIDDLE - 1);
-    }
-    // Now and then it goes wide.
-    if (random.next() < 0.06 && !serve) toY = random.next() < 0.5 ? -2 : COURT_WIDTH + 2;
+    if (serve) c.lasts = rallyLength(c);
+    const wins = c.rally + 1 >= c.lasts;
     const [seconds, height] = SHOTS[shot];
-    const distanceTo = (p: Player) => Math.hypot(p.x - c.x - toX, p.y - c.y - toY);
-    const receiver = c.players.filter((p) => p.side !== hitter.side && (!serve || p.slot === 0)).reduce((a, b) => (distanceTo(a) < distanceTo(b) ? a : b));
-    const reachable = distanceTo(receiver) <= PLAYER_SPEED * seconds * 1.05 + metres(0.8);
-    const duration = seconds * random.between(0.92, 1.08);
-    const reached = reachable && toY >= 0 && toY <= COURT_WIDTH && !(shot === "smash" && random.next() < 0.3);
+    /** Somewhere for it to land: in the box diagonally opposite for a serve. */
+    const aim = (): [number, number] => {
+      const even = c.score[c.server] % 2 === 0;
+      const toY = !serve ? random.between(near, far) : (hitter.side === 1) === even ? random.between(COURT_MIDDLE + 3, far) : random.between(near, COURT_MIDDLE - 1);
+      return [NET_X + away * metres(random.between(depth[0], depth[1])), toY];
+    };
+    const distanceTo = (p: Player, [x, y]: readonly [number, number]) => Math.hypot(p.x - c.x - x, p.y - c.y - y);
+    const others = c.players.filter((p) => p.side !== hitter.side && (!serve || p.slot === 0));
+    const nearestTo = (at: readonly [number, number]) => others.reduce((a, b) => (distanceTo(a, at) < distanceTo(b, at) ? a : b));
+    let at = aim();
+    if (wins) {
+      // Well away from everyone; or now and then it goes wide.
+      for (let k = 0; k < 5; k++) {
+        const next = aim();
+        if (distanceTo(nearestTo(next), next) > distanceTo(nearestTo(at), at)) at = next;
+      }
+      if (!serve && random.next() < 0.25) at[1] = random.next() < 0.5 ? -2 : COURT_WIDTH + 2;
+    }
+    const receiver = nearestTo(at);
+    if (!wins) {
+      // It comes back, so it has to be somewhere they can get to.
+      const reach = PLAYER_SPEED * seconds * 0.95;
+      const short = reach / Math.max(reach, distanceTo(receiver, at));
+      at = [lerp(receiver.x - c.x, at[0], short), lerp(receiver.y - c.y, at[1], short)];
+    }
+    const [toX, toY] = at;
+    const duration = seconds * random.between(0.95, 1.08);
+    const reached = !wins;
     c.flight = { fromX: hitter.x - c.x + (hitter.side ? -3 : 3), fromY: hitter.y - c.y + 2, toX, toY, t: 0, duration, height, shot, receiver, hitter, reached, stray: null };
     const astray = serve ? null : moments.astray(c);
     if (astray) {
@@ -951,9 +981,19 @@ export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST
     }
   }
 
+  /** How many shots the next rally has: one in four is over in three or fewer, as many again in seven or fewer, and the rest are longer. */
+  function rallyLength(c: Court): number {
+    // Nobody is out to win a warm-up.
+    if (c.warmUp || c.knockUp > 0) return random.whole(7, 18);
+    const kind = random.next();
+    return kind < 0.25 ? random.whole(1, 3) : kind < 0.5 ? random.whole(4, 7) : random.whole(8, 15);
+  }
+
   function chooseShot(c: Court, p: Player): Shot {
+    // The one that wins it.
+    if (c.rally + 1 >= c.lasts) return random.pick(Math.abs(p.x - c.x - NET_X) < metres(2.4) ? (["net", "smash", "drive"] as const) : (["smash", "smash", "drop", "drive"] as const));
     const fromNet = Math.abs(p.x - c.x - NET_X);
-    if (c.rally >= random.whole(5, 14)) return random.next() < 0.6 ? "smash" : "drop";
+    if (random.next() < 0.12) return "smash";
     if (fromNet < metres(2.4)) return random.next() < 0.45 ? "net" : "lift";
     if (fromNet > metres(4)) return random.pick(["clear", "drop", "smash", "clear", "drop", "drive"] as const);
     return random.pick(["drive", "drop", "smash", "lift"] as const);
@@ -1698,7 +1738,7 @@ export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST
       const shirts = [home, newColour(home)] as const;
       const teams = shirts.map((shirt): Team | null => (steps.length === 4 ? { shirt, missing: null } : null));
       const players = steps.map((stride, i) => ({ ...newPlayer(i, shirts[i % 2]!, stride, 0, 0), team: teams[i % 2]! }));
-      startMatch(c, players, c.warmUp ? [0, 0] : [random.whole(3, 19), random.whole(3, 19)]);
+      startMatch(c, players, [0, 0]);
       if (c.warmUp) c.warmedUp = random.between(4, 9);
       for (const p of players) {
         p.x = c.x + p.toX;
@@ -1706,7 +1746,7 @@ export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST
       }
       c.timer = random.between(0.2, 2.5);
     }
-    for (const { court, score } of [CLOSE_MATCH, NEARLY_OVER]) putAt(courts[court - 1]!, score, 0);
+    OPENING_SCORES.forEach((score, k) => putAt(courts[k]!, score, random.next() < 0.5 ? 0 : 1));
   }
 
   function fillSeats(people: number): void {

@@ -1,7 +1,8 @@
 import { awards } from "./awards";
-import { COUNTER_Y, DESK, DOOR, ENTRANCE } from "./layout";
+import { COUNTER_Y, CROSS_AISLES, DESK, DOOR, ENTRANCE, INNER_LANES, OUTER_LANES, type Point } from "./layout";
 import { finals } from "./finals";
 import type { Fixture, Kit, Team, Walker } from "./sim";
+import type { Direction } from "./sprites";
 import { TEAM_COLOURS, toldApart } from "./palette";
 
 // The four parts of a tournament the landing page can show, each as how the
@@ -33,8 +34,8 @@ const ONE_BY_ONE = 0.4;
 const SLOW = 3;
 /** Nobody else comes in while the first matches are sorted out. */
 const NO_MORE_FOR = 300;
-/** Where partners find each other: on the open floor past the desk. */
-const MEETING = { x: DESK.x + DESK.w + 14, y: 37, gap: 20 } as const;
+/** How fast someone runs who has missed their first match. */
+const RUSH = 68;
 
 function shuffle<T>(list: T[], random: Kit["random"]): void {
   for (let i = list.length - 1; i > 0; i--) {
@@ -54,11 +55,9 @@ function draw(kit: Kit): { teams: Team[]; fixtures: Fixture[]; tardy: Set<Team> 
     tardy.add(late);
     return { teams: [team(), late], court: court(PLAYED_ON[k]), bye: false, alone: null };
   });
-  let met = 0;
   const byes = BYES.map((missing, k): Fixture => {
-    const spot = MEETING.x + (missing === "late" ? met++ : 0) * MEETING.gap;
     const short = team(missing);
-    return { teams: [team(), short], court: court(BYES_ON[k]), bye: true, alone: missing === "late" ? (w) => reunite(kit, short, w, spot) : null };
+    return { teams: [team(), short], court: court(BYES_ON[k]), bye: true, alone: missing === "late" ? (w) => reunite(kit, short, w) : null };
   });
   const second = BYES.map(
     (missing, k): Fixture => ({
@@ -80,44 +79,52 @@ function draw(kit: Kit): { teams: Team[]; fixtures: Fixture[]; tardy: Set<Team> 
   return { teams, fixtures, tardy };
 }
 
-/** Too late for the first match: in they run, register, and find their partner, who comes to meet them. */
-function reunite(kit: Kit, team: Team, lone: Walker, x: number): void {
+/** Too late for the first match: in they run, register, and dash round the hall looking for their partner, who is waiting on a bench. That is where they meet. */
+function reunite(kit: Kit, team: Team, lone: Walker): void {
   const { random } = kit;
   kit.rest([lone]);
   kit.after(random.between(1, 4), () => {
-    const mate = kit.addPlayer([DOOR[0], random.between(ENTRANCE.top + 8, ENTRANCE.bottom - 8)], { shirt: team.shirt, team, speed: 68, mark: "!" });
-    const celebrate = () => {
-      for (const [w, dir] of [[mate, 0], [lone, 2]] as const) {
-        w.dir = dir;
-        w.mark = "!!";
-        w.hopping = true;
-      }
+    const mate = kit.addPlayer([DOOR[0], random.between(ENTRANCE.top + 8, ENTRANCE.bottom - 8)], { shirt: team.shirt, team, speed: RUSH, mark: "!" });
+    const celebrate = (dir: Direction) => {
+      team.missing = null;
+      for (const w of [mate, lone]) Object.assign(w, { mark: "!!", hopping: true });
+      mate.dir = dir;
       kit.after(3, () => {
-        team.missing = null;
-        const court = random.pick(kit.courts);
-        for (const w of [mate, lone]) {
-          w.mark = null;
-          w.hopping = false;
-          w.speed = 38;
-        }
-        kit.sit([mate, lone], court);
+        for (const w of [mate, lone]) Object.assign(w, { mark: null, hopping: false, speed: 38 });
+        // Next to them, where they have kept a place.
+        kit.sit([mate]);
       });
     };
-    const meet = () => {
-      // Their partner may still be on the way to a bench.
-      if (!lone.sitting) return kit.after(0.2, meet);
-      kit.standUp(lone);
-      lone.mark = "!";
-      lone.speed = 60;
-      kit.walk(lone, [x + 10, MEETING.y], celebrate);
+    const find = () => {
+      const { seat } = lone;
+      // Not sitting down yet: another look round.
+      if (!lone.sitting || !seat) return look(1);
+      mate.mark = "!";
+      kit.walk(mate, [seat.x, seat.y], () => celebrate(seat.dir === 0 ? 2 : 0));
+      // Up to them, not on to their lap.
+      mate.path[mate.path.length - 1] = [seat.x + (seat.dir === 0 ? 9 : -9), seat.y];
+    };
+    /** Runs to a corner somewhere in the hall, and looks about; so many times, then they see them. */
+    const look = (times: number): void => {
+      if (times === 0) return find();
+      mate.mark = "!";
+      const corner: Point = [random.pick([...INNER_LANES, ...OUTER_LANES]), random.pick(CROSS_AISLES.slice(1, -1))];
+      kit.walk(mate, corner, (there) => {
+        there.mark = "?";
+        there.dir = random.pick([0, 2] as const);
+        there.wait = 0.45;
+        there.then = () => {
+          there.dir = there.dir === 0 ? 2 : 0;
+          there.wait = 0.35;
+          there.then = () => look(times - 1);
+        };
+      });
     };
     kit.stroll(mate, [[random.between(DESK.x + 10, DESK.x + DESK.w - 10), COUNTER_Y]], (there) =>
-      kit.register(there, (done) =>
-        kit.walk(done, [x, MEETING.y], (w) => {
-          w.dir = 1;
-          meet();
-        }),
-      ),
+      kit.register(there, (done) => {
+        done.speed = RUSH;
+        look(random.pick([1, 2]));
+      }),
     );
   });
 }

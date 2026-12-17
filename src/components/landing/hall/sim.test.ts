@@ -444,6 +444,10 @@ describe("registration", () => {
       for (const w of hall.walkers) {
         if (w.mark === "!!" && w.team && !reunited.has(w.team)) {
           reunited.set(w.team, hall.time);
+          // Where the one who waited is sitting.
+          const two = hall.walkers.filter((o) => o.team === w.team);
+          if (!two.some((o) => o.sitting) || w.y < 54) problems.add("not where their partner was");
+          if (Math.hypot(two[0]!.x - two[1]!.x, two[0]!.y - two[1]!.y) > 12) problems.add("not together");
           if (hall.walkers.filter((o) => o.team === w.team && o.hopping && o.mark === "!!").length !== 2) problems.add("celebrating alone");
           if (!byes.some((b) => b.away === w.team)) problems.add("there before the bye");
           if (matches.some((f) => f.teams.includes(w.team!))) problems.add("there after the second match");
@@ -549,7 +553,7 @@ describe("the moments", () => {
       if (now.calling && !before.calling) seen("lastCall");
       if (now.aid && !before.aid) seen("injury");
       if (now.close && !before.close) seen("close");
-      if ([now.angry, now.calling, now.aid].filter(Boolean).length > 1) problems.add("two at once");
+      if (now.angry && now.aid) problems.add("two at once");
       before = now;
       hall.courts.forEach((c, i) => {
         if (c.retired && !retired[i]) seen("retired");
@@ -564,13 +568,28 @@ describe("the moments", () => {
     expect([...problems]).toEqual([]);
     expect(first.stray).toBeLessThan(20);
     expect(first.close).toBeLessThan(60);
-    expect(first.lastCall).toBeLessThan(120);
+    expect(first.lastCall).toBeLessThan(75);
     expect(first.injury).toBeLessThan(100);
     expect(count.stray).toBeGreaterThan(8);
-    expect(count.lastCall).toBeGreaterThan(3);
+    expect(count.lastCall).toBeGreaterThan(9);
     expect(count.injury).toBeGreaterThan(3);
     expect(count.retired).toBeGreaterThan(0);
     expect(count.retired).toBeLessThan(count.injury!);
+  });
+
+  it("have a last call every half a minute or so for as long as mid-tournament lasts", LONG, () => {
+    for (const dt of [1 / 60, STEP, 0.05]) {
+      const hall = createHall(11, "tournament");
+      const calls = new Set<string>();
+      let was = "";
+      while (!hall.over && hall.time < 400) {
+        hall.step(dt);
+        const said = signsOf(hall).scoreboard;
+        if (said.endsWith("LAST CALL") && said !== was) calls.add(`${said} ${Math.round(hall.time)}`);
+        was = said;
+      }
+      expect(calls.size).toBeGreaterThanOrEqual(5);
+    }
   });
 
   it("play the point again after a stray shuttle: no score changes on either court", LONG, () => {
@@ -815,6 +834,36 @@ describe("the finals", () => {
   });
 });
 
+describe("a rally", () => {
+  it("is over in fewer than four shots one time in four, and in fewer than eight every other time", LONG, () => {
+    const hall = createHall(11, "tournament");
+    const lengths: number[] = [];
+    const before = hall.courts.map((c) => c.state);
+    let jumps = 0;
+    const was = new Map<Player, readonly [number, number]>();
+    for (let k = 0; k < 20 * MINUTE; k++) {
+      hall.step(STEP);
+      hall.courts.forEach((c, i) => {
+        if (!c.warmUp && c.state === "dead" && before[i] === "flight") lengths.push(c.rally);
+        for (const p of c.players) {
+          // Nobody is suddenly somewhere else.
+          const [x, y] = was.get(p) ?? [p.x, p.y];
+          if (before[i] === "flight" && Math.hypot(p.x - x, p.y - y) > 6) jumps++;
+          was.set(p, [p.x, p.y]);
+        }
+        before[i] = c.state;
+      });
+    }
+    const share = (under: number) => lengths.filter((n) => n < under).length / lengths.length;
+    expect(lengths.length).toBeGreaterThan(400);
+    expect(share(4)).toBeGreaterThan(0.21);
+    expect(share(4)).toBeLessThan(0.32);
+    expect(share(8)).toBeGreaterThan(0.46);
+    expect(share(8)).toBeLessThan(0.61);
+    expect(jumps / lengths.length).toBeLessThan(0.02);
+  });
+});
+
 describe("a serve", () => {
   it("goes from the server's box to the one diagonally opposite, where the receiver is: right-hand boxes on an even score, left on an odd one", LONG, () => {
     const wrong = new Set<string>();
@@ -854,7 +903,7 @@ describe("a serve", () => {
 
 describe("the day", () => {
   it("goes on to the finals after some minutes of play, not in the middle of something", LONG, () => {
-    for (const [stage, from, to] of [["registration", 235, 330], ["tournament", 180, 280]] as const) {
+    for (const [stage, from, to] of [["registration", 325, 420], ["tournament", 270, 370]] as const) {
       const hall = createHall(11, stage);
       let lonely = 0;
       while (!hall.over && hall.time < 600) {

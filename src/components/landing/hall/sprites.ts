@@ -15,8 +15,8 @@ export type Direction = 0 | 1 | 2 | 3;
 /** A place with a prize. */
 export type Place = 1 | 2 | 3;
 
-/** What shows over someone's head: at a loss, startled or delighted, angry, let down, or bringing first aid. */
-export type Mark = "?" | "!" | "!!" | "#" | "..." | "+";
+/** What shows over someone's head: at a loss, startled or delighted, angry, let down, or bringing first aid, or a last call. */
+export type Mark = "?" | "!" | "!!" | "#" | "..." | "+" | "LAST CALL";
 
 export function pixel(c: CanvasRenderingContext2D, x: number, y: number, colour: string): void {
   c.fillStyle = colour;
@@ -59,6 +59,15 @@ export function drawMark(c: CanvasRenderingContext2D, colours: Palette, mark: Ma
       c.fillStyle = colour;
       c.fillRect(x - 1 - edge, y - 16 - edge, 3 + 2 * edge, 9 + 2 * edge);
       c.fillRect(x - 4 - edge, y - 13 - edge, 9 + 2 * edge, 3 + 2 * edge);
+    }
+    return;
+  }
+  if (mark === "LAST CALL") {
+    // As big as the cross: a yellow exclamation mark with a dark edge.
+    for (const [colour, edge] of [[colours.accentForeground, 1], [colours.accent, 0]] as const) {
+      c.fillStyle = colour;
+      c.fillRect(x - 1 - edge, y - 18 - edge, 3 + 2 * edge, 7 + 2 * edge);
+      c.fillRect(x - 1 - edge, y - 9 - edge, 3 + 2 * edge, 3 + 2 * edge);
     }
     return;
   }
