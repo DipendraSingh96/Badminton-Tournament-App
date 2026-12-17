@@ -135,10 +135,18 @@ export function createMoments(floor: Floor): Moments {
       for (const p of other.players) Object.assign(p, { looking: back, mark: "#" });
     }
     for (const p of c.players) p.looking = towards;
+    // Hopping mad, in bursts, each in their own time, and throwing their arms about.
+    let anger = 0;
     const fuming = function* (seconds: number): Script {
       for (let left = seconds; left > 0; ) {
-        left -= yield;
-        if (disturbed) other.players.forEach((p, k) => (p.fedUp = Math.sin(left * 7 + k * 2) > 0.2));
+        const dt = yield;
+        left -= dt;
+        anger += dt;
+        if (!disturbed) continue;
+        other.players.forEach((p, k) => {
+          p.hopping = Math.sin(anger * 3.5 + k * 1.9) > -0.35;
+          p.fedUp = Math.sin(anger * 7 + k * 2) > 0.2;
+        });
       }
     };
     yield* fuming(1.2);
@@ -154,7 +162,7 @@ export function createMoments(floor: Floor): Moments {
       yield* fuming(0.5);
     }
     hitter.gesturing = false;
-    if (disturbed) for (const p of other.players) Object.assign(p, { mark: null, fedUp: false });
+    if (disturbed) for (const p of other.players) Object.assign(p, { mark: null, fedUp: false, hopping: false });
     hitter.toY = f.toY + (down ? -2 : 2);
     yield* until(() => there(c, hitter), 4);
     yield* pause(0.4);

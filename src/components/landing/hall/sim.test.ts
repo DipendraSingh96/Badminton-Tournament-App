@@ -545,9 +545,16 @@ describe("the moments", () => {
     const held = new Map<Court, string>();
     let strays = 0;
     let changed = 0;
+    let hopping = 0;
+    let calm = 0;
     for (let k = 0; k < 6 * MINUTE; k++) {
       hall.step(STEP);
       for (const c of hall.courts) {
+        // The angry hop about, on and off, for as long as they are angry.
+        for (const p of c.players) {
+          if (p.mark === "#") hopping += Number(p.hopping);
+          else if (c.state === "stopped" && p.hopping && !hall.walkers.some((w) => w.box)) calm++;
+        }
         if (c.state === "handshake") held.delete(c);
         if (c.state === "stopped" && !held.has(c)) held.set(c, scoreOf(c));
         if (c.state === "serve" && held.has(c)) {
@@ -559,6 +566,8 @@ describe("the moments", () => {
     }
     expect(strays).toBeGreaterThan(6);
     expect(changed).toBe(0);
+    expect(hopping).toBeGreaterThan(100);
+    expect(calm).toBe(0);
   });
 
   it("have a shuttle knocked back from a warm-up court, where nobody is angry", LONG, () => {
