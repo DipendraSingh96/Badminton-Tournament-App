@@ -286,8 +286,8 @@ export interface Walker {
 /** Two players entered together. They wear the same colour, sit together and stay together. */
 export interface Team {
   shirt: Outfit;
-  /** One of them isn't here: they are late, or never come. Null once both are. */
-  missing: "late" | "never" | null;
+  /** One of them isn't here: they come just as their match is starting, or too late for it, or never. Null once both are. */
+  missing: "soon" | "late" | "never" | null;
 }
 
 /** A match the day opens with. A team that may be a player short is the second of the two. */
@@ -297,6 +297,8 @@ export interface Fixture {
   court: Court | null;
   /** The other team will get a bye: courts are kept for these before the rest. */
   bye: boolean;
+  /** The match is waiting on court for someone who is on their way. */
+  waiting: ((c: Court) => void) | null;
   /** What the one on their own does after the bye. */
   alone: ((w: Walker) => void) | null;
 }
@@ -402,6 +404,8 @@ export interface Court extends CourtPlace {
   /** Shots so far in the rally, and the one that will win it. */
   rally: number;
   lasts: number;
+  /** At how many points played it hits a shuttle on to the wrong court: what is left of them. */
+  strays: number[];
   /** A warm-up court: how long its players have been at it, in seconds. */
   warmedUp: number;
   /** Which of the day's first matches is on it, or on its way there. */
@@ -495,6 +499,8 @@ export interface Kit {
   standUp: (w: Walker) => void;
   /** To a bench, together: any, or one near a court. */
   sit: (who: readonly Walker[], court?: Court) => void;
+  /** Someone comes on to a court where their partner is waiting for them, and the match can start. */
+  join: (w: Walker, c: Court) => void;
   /** Off court: to the desk, then a bench. */
   rest: (who: readonly Walker[]) => void;
   goHome: (w: Walker) => void;
@@ -592,7 +598,7 @@ export interface Hall {
 }
 
 /** The four pairs in the finals, and how it turns out if nobody has watched. */
-export const LAST_FOUR: Podium = { first: 7, second: 10, third: [1, 2] };
+export const LAST_FOUR: Podium = { first: 9, second: 13, third: [1, 3] };
 
 export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST_FOUR, following = false): Hall {
   /** The finals turn into the awards. */
@@ -638,6 +644,7 @@ export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST
     flight: null,
     rally: 0,
     lasts: 1,
+    strays: [],
     warmedUp: 0,
     fixture: null,
     knockUp: 0,
@@ -913,6 +920,7 @@ export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST
     c.timer = 1.2;
     c.flight = null;
     c.rally = 0;
+    c.strays = c.warmUp ? [] : [random.whole(5, 9), random.whole(13, 17)];
     placeForServe(c);
   }
 
@@ -1207,7 +1215,7 @@ export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST
     c.fixture = f;
     const [home, away] = f.teams.map((team) => walkers.filter((w) => w.team === team && w.sitting)) as [Walker[], Walker[]];
     [...home, ...away].forEach(standUp);
-    if (f.bye) send(c, [...home, ...away], true, SHORT_HANDED);
+    if (away.length < 2) send(c, [...home, ...away], true, SHORT_HANDED);
     else {
       send(c, [home[0]!, away[0]!, home[1]!, away[1]!]);
       if (!c.warmUp) c.knockUp = random.between(4, 6);
@@ -1284,6 +1292,24 @@ export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST
     c.players = players;
     c.state = "waiting";
     c.timer = random.between(12.5, 14);
+    c.fixture?.waiting?.(c);
+  }
+
+  /** The one everybody has been waiting for runs on: the two are four, and they knock up. */
+  function join(w: Walker, c: Court): void {
+    const stance: Stance = { side: 1, slot: 1 };
+    const [x, y] = basePosition(true, stance);
+    go(w, [c.x + x, c.y + y], () => {
+      w.gone = true;
+      if (w.team) w.team.missing = null;
+      const players = [...c.players, { ...newPlayer(3, w.shirt, w.step, w.x, w.y), ...stance, team: w.team }];
+      for (const p of players) Object.assign(p, { puzzled: false, gesturing: false, fedUp: false, mark: p.side === 1 ? "!" : null });
+      startMatch(c, players, [0, 0]);
+      c.knockUp = random.between(4, 6);
+      after(1.6, () => {
+        for (const p of players) if (p.mark === "!") p.mark = null;
+      });
+    });
   }
 
   /** The team waits, paces about, looks over at the desk and loses patience, while the one on their own stays by the net trying to explain; then the umpire gives the team a bye, and it goes through. */
@@ -1308,11 +1334,12 @@ export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST
         }
         if (!p.moving) {
           p.dir = impatient && Math.sin(time * 1.3 + k * 2) > 0 ? 3 : 0;
-          if (impatient && random.next() < dt * 0.9) [p.toX, p.toY] = [random.between(10, NET_X - 6), random.between(5, COURT_WIDTH - 6)];
+          if (impatient && random.next() < dt * 0.9) [p.toX, p.toY] = [random.between(10, NET_X - 6), p.slot ? random.between(COURT_MIDDLE + 5, COURT_WIDTH - 6) : random.between(5, COURT_MIDDLE - 5)];
         }
         p.fedUp = impatient && !p.moving && Math.sin(time * 5 + k * 1.7) > 0.1;
       });
-      if (c.timer > 0) return;
+      // No bye for those whose opponent is on the way.
+      if (c.timer > 0 || !c.fixture?.bye) return;
       c.state = "bye";
       c.timer = 3;
       notice.text = `COURT ${c.n}  BYE`;
@@ -1345,7 +1372,7 @@ export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST
       });
       c.called = [];
       c.warmedUp = 0;
-      if (c.fixture?.bye) awaitOpponents(c, players);
+      if (players.length === 3) awaitOpponents(c, players);
       else startMatch(c, players, [0, 0]);
     }
     if (c.state === "waiting" || c.state === "bye") {
@@ -1727,6 +1754,10 @@ export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST
   function putAt(c: Court, score: Readonly<Score>, server: Side): void {
     c.score = [...score];
     c.server = server;
+    // What is left of the match has its share of them, unless it is nearly over.
+    const played = score[0] + score[1];
+    c.strays = c.strays.filter((at) => at > played);
+    if (c.strays.length === 0 && Math.max(...score) < 17) c.strays = [played + random.whole(2, 5)];
     resume(c);
     for (const p of c.players) [p.x, p.y] = [c.x + p.toX, c.y + p.toY];
   }
@@ -1783,6 +1814,7 @@ export function createHall(seed: number, opening: Stage, lastFour: Podium = LAST
     standUp,
     sit: seatPlayers,
     rest,
+    join,
     goHome: (w) => go(w, DOOR, leaveHall),
     after,
     holdArrivals: (seconds) => {

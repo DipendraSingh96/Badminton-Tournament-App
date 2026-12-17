@@ -1,6 +1,6 @@
 import { AWARDS, COURT_LENGTH, DESK, DOOR, ENTRANCE, type Point } from "./layout";
 import { TEAM_COLOURS } from "./palette";
-import { roundTheFinal } from "./places";
+import { PAIRS_WATCHING, roundTheFinal } from "./places";
 import type { Kit, PodiumSet, Team, Walker } from "./sim";
 
 // The awards: the desk sets up a podium, everyone comes over from the final,
@@ -265,7 +265,9 @@ export function awards(kit: Kit): void {
   };
   const onCourt = (x: number): Point[] => [12, 30].map((y) => [court.x + x, court.y + y]);
   const last = [pair(first, onCourt(36), 0), pair(second, onCourt(60), 2)];
-  const others = Array.from({ length: TEAM_COLOURS }, (_, k) => k).filter((k) => k !== first && k !== second && !third.includes(k));
+  const others = Array.from({ length: TEAM_COLOURS }, (_, k) => k)
+    .filter((k) => k !== first && k !== second && !third.includes(k))
+    .slice(0, PAIRS_WATCHING);
   // One pair more than there are places: by the lane to the benches in the middle.
   const spare: Point[] = [-18, -8].map((y) => [court.x + COURT_LENGTH + 16, court.y + y]);
   const watching = [...third, ...others].map((shirt, k) => pair(shirt, places[k]?.spots ?? spare, places[k]?.facing ?? 2));

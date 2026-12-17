@@ -1,7 +1,7 @@
 import { awards } from "./awards";
 import { COUNTER_Y, CROSS_AISLES, DESK, DOOR, ENTRANCE, INNER_LANES, OUTER_LANES, type Point } from "./layout";
 import { finals } from "./finals";
-import type { Fixture, Kit, Team, Walker } from "./sim";
+import type { Court, Fixture, Kit, Team, Walker } from "./sim";
 import type { Direction } from "./sprites";
 import { TEAM_COLOURS, toldApart } from "./palette";
 
@@ -12,24 +12,25 @@ import { TEAM_COLOURS, toldApart } from "./palette";
 export type Stage = "registration" | "tournament" | "finals" | "awards";
 
 /**
- * Who turns up, in teams of two. Eight teams all come, though one player in
- * every other team is a little late: their first matches are played. The other
- * eight first matches are byes, as one player isn't there: five come after it,
- * and three never do.
+ * Who turns up, in teams of two: 64 players, so 16 first matches. Five of them
+ * are waiting on court for someone who runs on just as they should begin, and
+ * three have everyone there. The other eight are byes, as one player isn't
+ * there: five come after it, and three never do.
  */
-const PLAYERS = 48;
-const PLAYED = 4;
+const PLAYERS = 64;
+const WAITED_FOR = 5;
+const COMPLETE = 3;
 /** The byes in the order they are called, by whether the missing player comes in the end. */
-const BYES: readonly ("late" | "never")[] = ["late", "late", "never", "late", "never", "late", "never", "late"];
-/** The courts the day opens on: the matches played, and the first of the byes. */
-const PLAYED_ON = [1, 4, 6, 7];
-const BYES_ON = [2, 3, 5, 8];
+const BYES: readonly ("late" | "never")[] = ["late", "never", "late", "late", "never", "late", "never", "late"];
+/** The courts the day opens on: those waiting for someone, and the first of the byes. */
+const WAITING_ON = [1, 3, 4, 6, 7];
+const BYES_ON = [2, 5, 8];
 /** Second matches, by first bye: who the team that was a player short then meets. Nobody meets the same team twice. */
-const THEN_MEETS: readonly number[] = [2, 4, 0, 5, 1, 7, 3, 6];
+const THEN_MEETS: readonly number[] = [4, 0, 3, 5, 2, 7, 1, 6];
 
 /** Seconds they crowd round the desk before the first of them is dealt with, and between one and the next. */
 const CROWDING = 5.5;
-const ONE_BY_ONE = 0.4;
+const ONE_BY_ONE = 0.32;
 /** Of those who come together, a few pairs (or players) take their time. */
 const SLOW = 3;
 /** Nobody else comes in while the first matches are sorted out. */
@@ -45,38 +46,58 @@ function shuffle<T>(list: T[], random: Kit["random"]): void {
 }
 
 /** The teams and the day's first two rounds. */
-function draw(kit: Kit): { teams: Team[]; fixtures: Fixture[]; tardy: Set<Team> } {
+function draw(kit: Kit): { teams: Team[]; fixtures: Fixture[] } {
   const { random } = kit;
   const team = (missing: Team["missing"] = null): Team => ({ shirt: 0, missing });
   const court = (n: number | undefined) => kit.courts.find((c) => c.n === n) ?? null;
-  const tardy = new Set<Team>();
-  const played = Array.from({ length: PLAYED }, (_, k): Fixture => {
-    const late = team();
-    tardy.add(late);
-    return { teams: [team(), late], court: court(PLAYED_ON[k]), bye: false, alone: null };
+  const waitedFor = Array.from({ length: WAITED_FOR }, (_, k): Fixture => {
+    const short = team("soon");
+    return { teams: [team(), short], court: court(WAITING_ON[k]), bye: false, waiting: (c) => justInTime(kit, short, c), alone: null };
   });
+  const complete = Array.from({ length: COMPLETE }, (): Fixture => ({ teams: [team(), team()], court: null, bye: false, waiting: null, alone: null }));
   const byes = BYES.map((missing, k): Fixture => {
     const short = team(missing);
-    return { teams: [team(), short], court: court(BYES_ON[k]), bye: true, alone: missing === "late" ? (w) => reunite(kit, short, w) : null };
+    return { teams: [team(), short], court: court(BYES_ON[k]), bye: true, waiting: null, alone: missing === "late" ? (w) => reunite(kit, short, w) : null };
   });
   const second = BYES.map(
     (missing, k): Fixture => ({
       teams: [byes[THEN_MEETS[k]!]!.teams[0], byes[k]!.teams[1]],
       court: null,
       bye: missing === "never",
+      waiting: null,
       alone: (w) => giveUp(kit, w),
     }),
   ).sort((a, b) => Number(b.bye) - Number(a.bye));
-  const fixtures = [...byes, ...played, ...second];
+  const fixtures = [...byes, ...waitedFor, ...complete, ...second];
   const teams = [...new Set(fixtures.flatMap((f) => f.teams))];
-  // A colour for each team, dealt again until nobody plays a team in much the same one.
+  // A colour for each team; then some change with each other, until nobody plays a team in much the same one.
   const colours = Array.from({ length: TEAM_COLOURS }, (_, k) => k);
-  for (let deal = 0; deal < 500; deal++) {
-    shuffle(colours, random);
-    teams.forEach((t, k) => (t.shirt = colours[k % TEAM_COLOURS]!));
-    if (fixtures.every(({ teams: [a, b] }) => toldApart(Number(a.shirt), Number(b.shirt)))) break;
+  shuffle(colours, random);
+  teams.forEach((t, k) => (t.shirt = colours[k % TEAM_COLOURS]!));
+  const alike = () => fixtures.filter(({ teams: [a, b] }) => !toldApart(Number(a.shirt), Number(b.shirt)));
+  for (let tries = 0, left = alike(); left.length > 0 && tries < 2000; tries++) {
+    const one = random.pick(left).teams[1];
+    const two = random.pick(teams);
+    [one.shirt, two.shirt] = [two.shirt, one.shirt];
+    const now = alike();
+    if (now.length <= left.length) left = now;
+    else [one.shirt, two.shirt] = [two.shirt, one.shirt];
   }
-  return { teams, fixtures, tardy };
+  return { teams, fixtures };
+}
+
+/** A little late: their partner is on court already, at a loss, and the other side has had enough. In they run, register, and straight on. */
+function justInTime(kit: Kit, team: Team, c: Court): void {
+  const { random } = kit;
+  kit.after(random.between(0.5, 3), () => {
+    const w = kit.addPlayer([DOOR[0], random.between(ENTRANCE.top + 8, ENTRANCE.bottom - 8)], { shirt: team.shirt, team, speed: RUSH, mark: "!" });
+    kit.stroll(w, [[random.between(DESK.x + 10, DESK.x + DESK.w - 10), COUNTER_Y]], (there) =>
+      kit.register(there, (done) => {
+        done.speed = RUSH;
+        kit.join(done, c);
+      }),
+    );
+  });
 }
 
 /** Too late for the first match: in they run, register, and dash round the hall looking for their partner, who is waiting on a bench. That is where they meet. */
@@ -144,7 +165,7 @@ function registration(kit: Kit): void {
   kit.expect(PLAYERS);
   kit.audience(0.1, { perSecond: 1.5, until: 1 });
   kit.holdArrivals(NO_MORE_FOR);
-  const { teams, fixtures, tardy } = draw(kit);
+  const { teams, fixtures } = draw(kit);
   kit.book(fixtures);
 
   const players: Walker[] = [];
@@ -161,9 +182,8 @@ function registration(kit: Kit): void {
   shuffle(together, random);
   together.forEach((team, k) => {
     const slow = k >= together.length - SLOW;
-    comeIn(team, team.missing || tardy.has(team) ? 1 : 2, slow ? random.between(0, 4) : k * 0.15 + random.between(0, 0.9), slow ? random.between(15, 18) : random.between(36, 50));
+    comeIn(team, team.missing ? 1 : 2, slow ? random.between(0, 4) : k * 0.12 + random.between(0, 0.9), slow ? random.between(15, 18) : random.between(36, 50));
   });
-  for (const team of tardy) comeIn(team, 1, random.between(9, 16), random.between(60, 72));
 
   const atDesk = (w: Walker) => w.pressing !== null && w.wait <= 0 && w.y < COUNTER_Y + 9 && w.x > DESK.x - 6;
   /** The one of a pair who is next, as their partner has just been dealt with and is waiting for them. */

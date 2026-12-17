@@ -1,7 +1,7 @@
 import { ceremony } from "./awards";
 import { COURT_LENGTH, COURT_WIDTH, type Point } from "./layout";
 import { TEAM_COLOURS } from "./palette";
-import { placesRound, roundTheFinal, type Place } from "./places";
+import { PAIRS_WATCHING, placesRound, roundTheFinal, type Place } from "./places";
 import type { Kit, Score, Team, Walker } from "./sim";
 
 // The last four pairs: two semi-finals side by side in the middle of the hall,
@@ -44,7 +44,9 @@ export function finals(kit: Kit): void {
   kit.crowdToMiddle(finalCourt, !kit.following);
 
   // On the empty courts above and below, at the far end, and by the benches in the middle.
-  const colours = Array.from({ length: TEAM_COLOURS }, (_, k) => k).filter((k) => !last.some((t) => t.shirt === k));
+  const colours = Array.from({ length: TEAM_COLOURS }, (_, k) => k)
+    .filter((k) => !last.some((t) => t.shirt === k))
+    .slice(0, PAIRS_WATCHING);
   const each = colours.length / semis.length;
   const rings = new Map(semis.map((c, k) => [c, placesRound(c, k === 0 ? ["above", "below", "left", "right"] : ["above", "below", "right", "left"])]));
   const watching: Onlookers[] = semis.flatMap((c, k) =>

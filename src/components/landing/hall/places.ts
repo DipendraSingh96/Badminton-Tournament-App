@@ -25,6 +25,9 @@ export function placesRound(court: Court, sides: readonly From[]): Place[] {
   ).flat();
 }
 
+/** Pairs who are out by the semi-finals, and have stayed to watch. */
+export const PAIRS_WATCHING = 20;
+
 /** The court the final is on, and the places round it. */
 export const FINAL_COURT = 5;
 export function roundTheFinal(kit: Pick<Kit, "courts">): { court: Court; places: Place[] } {

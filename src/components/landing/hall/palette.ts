@@ -3,13 +3,13 @@
 // of their own: a soft one for each pair, so that partners can be told.
 
 /** Pastels for the players: this many hues, each in a lighter and a deeper tone. */
-const HUES = 12;
+const HUES = 16;
 export const TEAM_COLOURS = HUES * 2;
 
-/** Can two of the players' colours be told apart across a net? Not the same hue, nor the one next to it. */
+/** Can two of the players' colours be told apart across a net? Not the same hue, nor one close to it. */
 export function toldApart(a: number, b: number): boolean {
   const steps = Math.abs((a % HUES) - (b % HUES));
-  return Math.min(steps, HUES - steps) >= 2;
+  return Math.min(steps, HUES - steps) >= 3;
 }
 
 export interface Palette {

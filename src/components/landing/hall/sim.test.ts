@@ -334,10 +334,10 @@ describe("the hall", () => {
 describe("registration", () => {
   const pressing = (hall: Hall) => hall.walkers.filter((w) => w.pressing !== null && w.wait <= 0);
 
-  it("crowds the desk for five to six seconds, then lets people go one by one; 40 of the 48 are in when play begins by itself", LONG, () => {
+  it("crowds the desk for five to six seconds, then lets people go one by one; those who came together are all in when play begins by itself", LONG, () => {
     const hall = createHall(11, "registration");
     expect(hall.courts.every((c) => c.players.length === 0)).toBe(true);
-    expect(hall.expected).toBe(48);
+    expect(hall.expected).toBe(64);
     let first: number | null = null;
     let served: number | null = null;
     let playedAt: number | null = null;
@@ -345,7 +345,7 @@ describe("registration", () => {
     let skipped = 0;
     let atOnce = 0;
     let before = 0;
-    for (let k = 0; k < 0.8 * MINUTE; k++) {
+    while (!hall.playing && hall.time < 70) {
       hall.step(STEP);
       const atDesk = pressing(hall).filter((w) => w.y < COUNTER_Y + 9 && w.x > DESK.x - 6).length;
       most = Math.max(most, pressing(hall).filter((w) => w.x > DESK.x - 20).length);
@@ -361,8 +361,9 @@ describe("registration", () => {
     expect(served! - first!).toBeGreaterThanOrEqual(5);
     expect(served! - first!).toBeLessThanOrEqual(6.5);
     expect(atOnce).toBe(1);
-    expect(hall.registered).toBe(40);
-    expect(playedAt!).toBeLessThan(45);
+    expect(hall.registered).toBeGreaterThanOrEqual(51);
+    expect(hall.registered).toBeLessThanOrEqual(56);
+    expect(playedAt!).toBeLessThan(55);
   });
 
   it("is a huddle, not a formation: nobody stands on anyone, and nobody lines up", () => {
@@ -380,22 +381,43 @@ describe("registration", () => {
     expect(new Set(depths).size).toBeGreaterThan(depths.length * 0.5);
   });
 
-  it("has some come late in a hurry, and some who stroll", () => {
-    const hall = createHall(11, "registration");
-    const speeds = hall.walkers.filter((w) => w.pressing !== null).map((w) => w.speed);
-    expect(speeds.filter((v) => v > 50).length).toBeGreaterThan(2);
-    expect(speeds.filter((v) => v <= 18).length).toBeGreaterThan(2);
-    expect(hall.walkers.filter((w) => w.speed > 50).every((w) => w.wait > 5)).toBe(true);
-  });
-
-  it("has 36 come together, 4 a little late, 5 after their first match, and 3 never", LONG, () => {
+  it("has 51 come together, 5 as their match is starting, 5 after it, and 3 never", LONG, () => {
     const hall = createHall(11, "registration");
     const here = hall.walkers.filter((w) => w.pressing !== null);
-    expect(here.filter((w) => w.wait <= 5)).toHaveLength(36);
-    expect(here.filter((w) => w.wait > 5)).toHaveLength(4);
-    for (let k = 0; k < 4 * MINUTE; k++) hall.step(STEP);
-    expect(hall.registered).toBe(45);
-    expect(hall.expected).toBe(48);
+    expect(here).toHaveLength(51);
+    expect(here.filter((w) => w.speed <= 18).length).toBeGreaterThan(2);
+    for (let k = 0; k < 5 * MINUTE; k++) hall.step(STEP);
+    expect(hall.registered).toBe(61);
+    expect(hall.expected).toBe(64);
+  });
+
+  it("has five matches wait for someone: their partner at a loss, the others fed up, until they run on and it starts", LONG, () => {
+    const hall = createHall(11, "registration");
+    const waited = new Map<Fixture, { from: number; puzzled: boolean; fedUp: boolean; joined: number | null }>();
+    for (let k = 0; k < 4 * MINUTE; k++) {
+      hall.step(STEP);
+      for (const c of hall.courts) {
+        const f = c.fixture;
+        if (!f || f.bye) continue;
+        if (c.state === "waiting") {
+          const one = waited.get(f) ?? { from: hall.time, puzzled: false, fedUp: false, joined: null };
+          one.puzzled ||= c.players.some((p) => p.side === 1 && p.puzzled);
+          one.fedUp ||= c.players.some((p) => p.side === 0 && p.fedUp);
+          waited.set(f, one);
+        } else if (waited.has(f) && waited.get(f)!.joined === null) {
+          waited.get(f)!.joined = hall.time;
+          expect(c.players).toHaveLength(4);
+          expect(c.score).toEqual([0, 0]);
+          expect(c.players.filter((p) => p.team === f.teams[1])).toHaveLength(2);
+        }
+      }
+    }
+    expect(waited.size).toBe(5);
+    for (const { from, puzzled, fedUp, joined } of waited.values()) {
+      expect([puzzled, fedUp]).toEqual([true, true]);
+      expect(joined! - from).toBeGreaterThan(4);
+      expect(joined! - from).toBeLessThan(20);
+    }
   });
 
   it("gives eight byes, then three; the late find their partners in between, and three leave alone after their second", LONG, () => {
@@ -411,7 +433,7 @@ describe("registration", () => {
     const shirts = new Map<Team, Outfit>();
     let farFromNet = 0;
     let said = 0;
-    for (let k = 0; k < 9 * MINUTE; k++) {
+    for (let k = 0; k < 16 * MINUTE; k++) {
       hall.step(STEP);
       if (/^COURT \d {2}BYE$/.test(signsOf(hall).scoreboard)) said++;
       hall.courts.forEach((c, i) => {
@@ -420,7 +442,7 @@ describe("registration", () => {
         const f = c.fixture;
         if (!f) return;
         const [home, away] = f.teams;
-        if (c.state === "waiting") {
+        if (c.state === "waiting" && f.bye) {
           waits.set(f, (waits.get(f) ?? 0) + STEP);
           // The team, and the one on their own: puzzled, and after a moment up at the net on the other side.
           const alone = c.players.filter((p) => p.side === 1);
@@ -459,7 +481,9 @@ describe("registration", () => {
       }
     }
     expect([...problems]).toEqual([]);
-    expect(byes.map((b) => b.round)).toEqual([...Array<number>(8).fill(1), 2, 2, 2]);
+    // The second ones may begin while the last of the first go on, on other courts.
+    expect(byes.map((b) => b.round).sort()).toEqual([...Array<number>(8).fill(1), 2, 2, 2]);
+    expect(byes.slice(0, 6).every((b) => b.round === 1)).toBe(true);
     expect(Math.min(...waits.values())).toBeGreaterThan(12);
     expect(fedUp.size).toBe(11);
     expect([farFromNet, said > 0]).toEqual([0, true]);
@@ -469,11 +493,11 @@ describe("registration", () => {
     expect(gaveUp.size).toBe(3);
     // They have gone home.
     expect(hall.walkers.filter((w) => w.mark === "...")).toEqual([]);
-    // Four first matches and five second ones, and nobody has met the same team twice.
-    expect(matches).toHaveLength(9);
+    // Eight first matches and five second ones, and nobody has met the same team twice.
+    expect(matches).toHaveLength(13);
     expect(hall.fixtures).toHaveLength(0);
     const pairs = [...byes.map((b) => [b.home, b.away]), ...matches.map((f) => f.teams)].map((pair) => pair.map((t) => [...shirts.keys()].indexOf(t!)).sort().join(" v "));
-    expect(new Set(pairs).size).toBe(20);
+    expect(new Set(pairs).size).toBe(24);
   });
 
   it("goes on by itself after the first two rounds", LONG, () => {
@@ -553,7 +577,6 @@ describe("the moments", () => {
       if (now.calling && !before.calling) seen("lastCall");
       if (now.aid && !before.aid) seen("injury");
       if (now.close && !before.close) seen("close");
-      if (now.angry && now.aid) problems.add("two at once");
       before = now;
       hall.courts.forEach((c, i) => {
         if (c.retired && !retired[i]) seen("retired");
@@ -575,6 +598,32 @@ describe("the moments", () => {
     expect(count.injury).toBeGreaterThan(3);
     expect(count.retired).toBeGreaterThan(0);
     expect(count.retired).toBeLessThan(count.injury!);
+  });
+
+  it("send at least two shuttles astray in every full match", LONG, () => {
+    for (const dt of [1 / 60, STEP]) {
+      const hall = createHall(11, "tournament");
+      const playing = new Map<Court, { players: Player[]; strays: number; full: boolean; flight: unknown }>();
+      const done: number[] = [];
+      for (let t = 0; t < 14 * 60; t += dt) {
+        hall.step(dt);
+        for (const c of hall.courts) {
+          if (c.warmUp) continue;
+          const one = playing.get(c);
+          if (one && c.state === "handshake" && one.players === c.players) {
+            if (one.full && !c.retired) done.push(one.strays);
+            playing.delete(c);
+          } else if (c.players.length > 0 && c.state !== "handshake" && one?.players !== c.players) playing.set(c, { players: c.players, strays: 0, full: c.score[0] + c.score[1] === 0, flight: null });
+          const now = playing.get(c);
+          if (now && c.flight?.stray && c.flight !== now.flight) {
+            now.flight = c.flight;
+            now.strays++;
+          }
+        }
+      }
+      expect(done.length).toBeGreaterThan(5);
+      expect(Math.min(...done)).toBeGreaterThanOrEqual(2);
+    }
   });
 
   it("have a last call every half a minute or so for as long as mid-tournament lasts", LONG, () => {

@@ -3,11 +3,11 @@ import { isLive, otherSide, type Court, type Flight, type Player, type Seat, typ
 
 // Small things that happen now and then while play is on: a close finish that
 // draws a crowd, a shuttle on the wrong court, a last call for someone who is
-// chatting, someone hurt. Strays and injuries take turns, so there is one at a time.
+// chatting, someone hurt. Every match hits a shuttle or two astray (sim.ts says
+// when), and the rest come round every so often.
 // Each is written as a script that goes on a little with every step.
 
 /** Seconds before the first of each, then between one and the next. */
-const STRAY = { first: 9, every: [26, 34] } as const;
 const LAST_CALL = { first: 12, every: [12, 18] } as const;
 const INJURY = { first: 62, every: [105, 135] } as const;
 /** Most people who get up to watch a close finish, and how many stay on the benches. */
@@ -70,20 +70,16 @@ const there = (c: Court, p: Player): boolean => Math.hypot(c.x + p.toX - p.x, c.
 
 export function createMoments(floor: Floor): Moments {
   const { random, courts, go } = floor;
-  /** The stray or the injury going on; and the last call and the close finish, which have a place of their own. */
-  let turn: Script | null = null;
-  let summons: Script[] = [];
+  /** Everything going on: strays, last calls, someone hurt; and the close finish, of which there is one at a time. */
+  let going: Script[] = [];
   let close: Script | null = null;
   let nailBiter: Court | null = null;
-  let toStray: number = STRAY.first;
   let toLastCall: number = LAST_CALL.first;
   let toInjury: number = INJURY.first;
   /** So far: one in three has to retire, the second to begin with. */
   let injuries = 0;
-  /** A shot is on its way to the wrong court. */
-  let straying = false;
-  /** There has been one. */
-  let strayed = false;
+  /** Courts with a shot on its way to the wrong one, at either end of it. */
+  const straying = new Set<Court>();
 
   /** In the middle of a match, with nothing else the matter. */
   const inPlay = (c: Court) => c !== nailBiter && c.winner === null && c.knockUp === 0 && (c.state === "serve" || c.state === "flight" || c.state === "dead");
@@ -345,13 +341,12 @@ export function createMoments(floor: Floor): Moments {
 
   return {
     get quiet() {
-      return !turn && summons.length === 0 && !close && !straying;
+      return going.length === 0 && !close && straying.size === 0;
     },
     get nailBiter() {
       return nailBiter;
     },
     step(dt) {
-      toStray -= dt;
       toLastCall -= dt;
       toInjury -= dt;
       if (!close) {
@@ -362,41 +357,46 @@ export function createMoments(floor: Floor): Moments {
           close.next();
         }
       } else if (close.next(dt).done) close = null;
-      summons = summons.filter((script) => !script.next(dt).done);
+      // Those that begin while the others go on are kept too.
+      const before = going;
+      going = [];
+      going.unshift(...before.filter((script) => !script.next(dt).done));
 
-      if (turn) {
-        if (turn.next(dt).done) turn = null;
-      } else if (toInjury <= 0 && !straying) {
-        const able = courts.filter((c) => isLive(c) && inPlay(c) && c.state === "dead");
+      if (toInjury <= 0) {
+        const able = courts.filter((c) => isLive(c) && inPlay(c) && c.state === "dead" && !straying.has(c));
         if (able.length === 0) return;
         toInjury = random.between(...INJURY.every);
-        turn = injury(random.pick(able));
-        turn.next();
+        const script = injury(random.pick(able));
+        script.next();
+        going.push(script);
       }
     },
     astray(c) {
-      if (turn || straying || toStray > 0 || !isLive(c) || c === nailBiter) return null;
-      const beside = courts.filter((o) => o.col === c.col && Math.abs(o.row - c.row) === 1 && o.players.length > 0 && inPlay(o));
-      // The first one on to another match: on a warm-up court nobody minds.
-      if (beside.length === 0 || (!strayed && beside.every((o) => o.warmUp))) return null;
-      const on = strayed ? beside : beside.filter((o) => !o.warmUp);
-      strayed = true;
-      toStray = random.between(...STRAY.every);
-      straying = true;
-      return random.pick(on);
+      const played = c.score[0] + c.score[1];
+      if (c.strays.length === 0 || played < c.strays[0]! || straying.has(c) || !isLive(c) || c === nailBiter) return null;
+      const beside = courts.filter((o) => o.col === c.col && Math.abs(o.row - c.row) === 1 && o.players.length > 0 && !straying.has(o) && inPlay(o));
+      if (beside.length === 0) return null;
+      c.strays.shift();
+      // More often on to another match than on to a warm-up court, where nobody minds.
+      const matches = beside.filter((o) => !o.warmUp);
+      const on = random.pick(matches.length > 0 && random.next() < 0.75 ? matches : beside);
+      straying.add(c).add(on);
+      return on;
     },
     landed(c, flight) {
-      straying = false;
       const other = flight.stray!;
-      turn = other.warmUp && inPlay(other) ? knockedBack(c, flight, other) : strayShuttle(c, flight, other);
-      turn.next();
+      straying.delete(c);
+      straying.delete(other);
+      const script = other.warmUp && inPlay(other) ? knockedBack(c, flight, other) : strayShuttle(c, flight, other);
+      script.next();
+      going.push(script);
     },
     called(c) {
       if (toLastCall > 0) return;
       toLastCall = random.between(...LAST_CALL.every);
       const script = lastCall(c);
       script.next();
-      summons.push(script);
+      going.push(script);
     },
   };
 }
