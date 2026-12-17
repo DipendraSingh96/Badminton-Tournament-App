@@ -1,5 +1,5 @@
 import { COUNTER_Y, COURT_LENGTH, COURT_MIDDLE, COURT_WIDTH, DESK, NET_X, WATCH_FROM, type Point } from "./layout";
-import { isLive, otherSide, type Court, type Flight, type Player, type Seat, type Side, type Walker } from "./sim";
+import { PLAYER_SPEED, isLive, otherSide, type Court, type Flight, type Player, type Seat, type Side, type Walker } from "./sim";
 
 // Small things that happen now and then while play is on: a close finish that
 // draws a crowd, a shuttle on the wrong court, a last call for someone who is
@@ -8,8 +8,11 @@ import { isLive, otherSide, type Court, type Flight, type Player, type Seat, typ
 // Each is written as a script that goes on a little with every step.
 
 /** Seconds before the first of each, then between one and the next. */
-const LAST_CALL = { first: 12, every: [12, 18] } as const;
+const LAST_CALL = { first: 12, every: [8, 12] } as const;
 const INJURY = { first: 62, every: [105, 135] } as const;
+/** A stray shuttle holds up play for five to six seconds: so many to walk over for it, and to run back. */
+const OVER = 1.9;
+const BACK = 1.1;
 /** Most people who get up to watch a close finish, and how many stay on the benches. */
 const ONLOOKERS = 12;
 const STAY_SEATED = 2;
@@ -146,26 +149,29 @@ export function createMoments(floor: Floor): Moments {
         });
       }
     };
-    yield* fuming(1.2);
+    yield* fuming(0.8);
     // Over goes whoever hit it, taking their time; the others look at their feet.
     for (const p of c.players) p.sad = true;
-    hitter.pace = 0.5;
     const edge = other.y - c.y + (down ? -4 : COURT_WIDTH + 3);
     [hitter.toX, hitter.toY] = [f.toX, edge];
-    for (let left = 14; left > 0 && !there(c, hitter); left -= 0.5) yield* fuming(0.5);
+    /** As fast as it takes to be there in so many seconds, however far it is. */
+    const paceFor = (seconds: number) => Math.hypot(c.x + hitter.toX - hitter.x, c.y + hitter.toY - hitter.y) / seconds / PLAYER_SPEED;
+    hitter.pace = paceFor(OVER);
+    for (let left = 4; left > 0 && !there(c, hitter); left -= 0.1) yield* fuming(0.1);
     // Sorry, sorry.
     for (let k = 0; k < 3; k++) {
       hitter.gesturing = k % 2 === 0;
-      yield* fuming(0.5);
+      yield* fuming(0.3);
     }
     hitter.gesturing = false;
     if (disturbed) for (const p of other.players) Object.assign(p, { mark: null, fedUp: false, hopping: false });
     hitter.toY = f.toY + (down ? -2 : 2);
     yield* until(() => there(c, hitter), 4);
-    yield* pause(0.4);
+    yield* pause(0.2);
     c.flight = null;
-    Object.assign(hitter, { pace: 1.2, sad: false, looking: back });
+    Object.assign(hitter, { sad: false, looking: back });
     [hitter.toX, hitter.toY] = [f.toX, down ? COURT_WIDTH - 8 : 8];
+    hitter.pace = paceFor(BACK);
     yield* until(() => (down ? hitter.y < other.y - 5 : hitter.y > other.y + COURT_WIDTH + 5), 5);
     if (disturbed) floor.resume(other);
     yield* until(() => there(c, hitter), 5);

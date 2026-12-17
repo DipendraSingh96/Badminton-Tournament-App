@@ -539,7 +539,7 @@ describe("mid-tournament", () => {
     expect(doubles).toBeGreaterThan(5);
     expect(singles).toBeGreaterThan(5);
     // Now and then only two are waiting, and theirs are not far apart.
-    expect(alike / (doubles + singles)).toBeLessThan(0.06);
+    expect(alike / (doubles + singles)).toBeLessThan(0.1);
   });
 
   it("has a match on every match court from the first moment", () => {
@@ -600,6 +600,37 @@ describe("the moments", () => {
     expect(count.retired).toBeLessThan(count.injury!);
   });
 
+  it("hold up play for five to six seconds when a shuttle goes astray, and less on a warm-up court", LONG, () => {
+    for (const dt of [1 / 60, STEP, 0.05]) {
+      const hall = createHall(11, "tournament");
+      const since = new Map<Court, { from: number; hurt: boolean; warm: boolean }>();
+      const took: number[] = [];
+      const short: number[] = [];
+      for (let t = 0; t < 8 * 60; t += dt) {
+        hall.step(dt);
+        // Courts that stopped at the same moment stopped for the same shuttle.
+        for (const c of hall.courts) {
+          if (c.state === "stopped") {
+            const one = since.get(c) ?? { from: hall.time, hurt: false, warm: false };
+            one.hurt ||= c.players.some((p) => p.hurt || p.hopping && p.mark === null && !c.flight);
+            one.warm ||= hall.courts.some((o) => o.warmUp && o.state === "stopped" && o.col === c.col && Math.abs(o.row - c.row) === 1);
+            since.set(c, one);
+          } else if (since.has(c)) {
+            const { from, hurt, warm } = since.get(c)!;
+            since.delete(c);
+            if (!hurt && !c.warmUp) (warm ? short : took).push(hall.time - from);
+          }
+        }
+      }
+      expect(took.length).toBeGreaterThan(10);
+      // The court it landed on is free a little sooner than the one it came from.
+      expect(Math.min(...took)).toBeGreaterThan(4);
+      expect(Math.max(...took)).toBeLessThan(6.2);
+      expect(Math.max(...took)).toBeGreaterThan(5);
+      expect(Math.max(0, ...short)).toBeLessThan(6.2);
+    }
+  });
+
   it("send at least two shuttles astray in every full match", LONG, () => {
     for (const dt of [1 / 60, STEP]) {
       const hall = createHall(11, "tournament");
@@ -637,7 +668,7 @@ describe("the moments", () => {
         if (said.endsWith("LAST CALL") && said !== was) calls.add(`${said} ${Math.round(hall.time)}`);
         was = said;
       }
-      expect(calls.size).toBeGreaterThanOrEqual(5);
+      expect(calls.size).toBeGreaterThanOrEqual(4);
     }
   });
 

@@ -48,7 +48,7 @@ const MATCH_LEAD = 2;
 const MATCH_CAP = 30;
 
 /** How fast a player moves on court, in pixels a second. */
-const PLAYER_SPEED = metres(4.4);
+export const PLAYER_SPEED = metres(4.4);
 /** People warming up take it easy: their steps and their shots, next to a match's. */
 const WARM_UP_TEMPO = 0.6;
 /** Seconds of warming up before anyone is called to a match. */
