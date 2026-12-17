@@ -3,6 +3,7 @@ import {
   BOARD,
   CELL_H,
   COUNTER_Y,
+  BOTTOM_WALL,
   COURT_LENGTH,
   COURT_MIDDLE,
   COURT_PLACES,
@@ -15,9 +16,9 @@ import {
   INNER_LANES,
   NET_X,
   OUTER_LANES,
-  MIDDLE_X,
   STAND_SEATS,
   TOP_AISLE,
+  TOP_WALL,
   courtAt,
   metres,
   type CourtPlace,
@@ -42,10 +43,15 @@ const PLAYER_SPEED = metres(4.4);
 const WARM_UP_TEMPO = 0.6;
 /** Seconds of warming up before anyone is called to a match. */
 const WARM_UP_LEAST = 10;
-/** How fast the wave goes round the stands, in radians a second, and how much of them is up at once; and the middle it goes round. */
-const WAVE_SPEED = 1.6;
-const WAVE_REACH = 0.07;
-const WAVE_CENTRE: Point = [MIDDLE_X, 200];
+/**
+ * A wave runs down the left stand and back up the right, at this many pixels
+ * a second. Only a few people in each row are up at once, and the rows further
+ * back a touch later, so it is a thin line that travels, not a block.
+ */
+const WAVE_SPEED = 170;
+const WAVE_REACH = 4.5;
+const WAVE_UP = 0.08;
+const WAVE_LAG = 0.3;
 /** People come into the stands and leave them this far back, and this fast. */
 const BACK_OF_STAND = 170;
 const STAND_PACE: readonly [number, number] = [28, 42];
@@ -822,7 +828,7 @@ export function createHall(seed: number, stage: Stage): Hall {
     c.doubles = true;
     c.players = players;
     c.state = "waiting";
-    c.timer = random.between(7.5, 9);
+    c.timer = random.between(12.5, 14);
   }
 
   /** The team waits, paces about, looks over at the desk and loses patience, while the one on their own stays by the net trying to explain; then the umpire gives the team a bye, and it goes through. */
@@ -830,7 +836,7 @@ export function createHall(seed: number, stage: Stage): Hall {
     c.timer -= dt;
     stepPlay(c, dt * 0.7);
     if (c.state === "waiting") {
-      const impatient = c.timer < 5.5;
+      const impatient = c.timer < 10.5;
       c.players.forEach((p, k) => {
         if (p.side === 1) {
           // Up at the net, level with whichever of them is nearer.
@@ -914,7 +920,7 @@ export function createHall(seed: number, stage: Stage): Hall {
       for (const p of crowd) {
         // The stand on that court's side, level with it.
         const near = p.state === "in" && p.face === (cheer.court.col === 0 ? 0 : 2) && Math.abs(p.y - cheer.court.y - COURT_MIDDLE) < 46;
-        if (near && random.next() < 0.45) rise(p, random.between(0.4, 0.9));
+        if (near && random.next() < 0.3) rise(p, random.between(0.4, 0.9));
       }
     }
     for (let i = cheers.length - 1; i >= 0; i--) if (cheers[i]!.t > 1) cheers.splice(i, 1);
@@ -922,7 +928,7 @@ export function createHall(seed: number, stage: Stage): Hall {
       p.up -= dt;
       if (p.up <= 0) standing.delete(p);
     }
-    // A wave every few seconds: down the left stand, along the bottom, up the right, and everyone settles again.
+    // A wave every few seconds: down the left stand, up the right, and everyone settles again.
     nextWave -= dt;
     if (nextWave <= 0) {
       nextWave += random.between(6, 8);
@@ -935,11 +941,11 @@ export function createHall(seed: number, stage: Stage): Hall {
     let [from, to] = [0, round.length];
     while (from < to) {
       const middle = (from + to) >> 1;
-      if (round[middle]!.bearing < wave - WAVE_REACH) from = middle + 1;
+      if (round[middle]!.turn < wave - WAVE_REACH) from = middle + 1;
       else to = middle;
     }
-    for (let i = from; i < round.length && round[i]!.bearing < wave + WAVE_REACH; i++) if (round[i]!.state === "in") rise(round[i]!, Math.max(round[i]!.up, 0.35));
-    if (wave > 2 * Math.PI) wave = null;
+    for (let i = from; i < round.length && round[i]!.turn < wave + WAVE_REACH; i++) if (round[i]!.state === "in") rise(round[i]!, Math.max(round[i]!.up, WAVE_UP));
+    if (wave > round.at(-1)!.turn + WAVE_REACH) wave = null;
   }
 
   function rise(p: Spectator, seconds: number): void {
@@ -1088,7 +1094,7 @@ export function createHall(seed: number, stage: Stage): Hall {
   const desk: DeskStaff[] = [0, 1, 2, 3].map((k) => ({ x: DESK.x + DESK_PLACES.first + k * DESK_PLACES.gap, y: DESK.y - 4, look: 0 }));
   for (const x of INNER_LANES) roam(addWalker({ kind: "referee", x, y: TOP_AISLE, shirt: "muted" }));
 
-  const crowd: (Spectator & { bearing: number })[] = [];
+  const crowd: (Spectator & { turn: number })[] = [];
   const onTheMove = new Set<Spectator>();
   let moves: Spectator[] = [];
   /** Those on their feet. */
@@ -1096,11 +1102,11 @@ export function createHall(seed: number, stage: Stage): Hall {
   const audience = { here: 0, rate: 0, until: 0, due: 0 };
   for (const seat of STAND_SEATS) {
     if (random.next() >= 0.72) continue;
-    // How far round the stands, from the top, down the left side: the way the wave goes.
-    const turn = Math.atan2(WAVE_CENTRE[0] - seat.x, WAVE_CENTRE[1] - seat.y);
-    crowd.push({ ...seat, shirt: random.pick(CROWD_SHIRTS), phase: random.next() * 6, up: 0, state: "out", away: 0, speed: random.between(...STAND_PACE), bearing: turn < 0 ? turn + 2 * Math.PI : turn });
+    // When the wave gets to them, as how far it has run: down the left, then up the right.
+    const turn = (seat.face === 0 ? seat.y - TOP_WALL : BOTTOM_WALL - TOP_WALL + BOTTOM_WALL - seat.y) + seat.depth * WAVE_LAG;
+    crowd.push({ ...seat, shirt: random.pick(CROWD_SHIRTS), phase: random.next() * 6, up: 0, state: "out", away: 0, speed: random.between(...STAND_PACE), turn });
   }
-  const round = [...crowd].sort((a, b) => a.bearing - b.bearing);
+  const round = [...crowd].sort((a, b) => a.turn - b.turn);
   for (let i = crowd.length - 1; i > 0; i--) {
     const j = Math.floor(random.next() * (i + 1));
     [crowd[i], crowd[j]] = [crowd[j]!, crowd[i]!];

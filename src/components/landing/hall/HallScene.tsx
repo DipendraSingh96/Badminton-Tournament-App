@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { StageButtons, useHallControls } from "./controls";
+import { HallButtons, useHallControls } from "./controls";
 import "./hall.css";
 import { readPalette } from "./palette";
 import { createRenderer } from "./render";
@@ -25,7 +25,7 @@ const FADE_MS = 150;
 
 const DESCRIPTION: Readonly<Record<Stage, string>> = {
   registration: "Animated top-down view of a ten-court badminton hall: players come in, register at the control desk and go to the benches",
-  tournament: "Animated top-down view of a ten-court badminton hall during a tournament, with a match on every court and an audience on three sides",
+  tournament: "Animated top-down view of a ten-court badminton hall during a tournament, with a match on every court and an audience on both sides",
   awards: "Animated top-down view of a badminton hall after the finals: third, second and first are given their prizes",
 };
 
@@ -36,6 +36,7 @@ interface Engine {
 
 /** The landing page's background: a tournament from above, from registration to the awards. */
 export function HallScene() {
+  const place = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const engine = useRef<Engine | null>(null);
@@ -100,6 +101,8 @@ export function HallScene() {
       // The stands fade out over the same distance on both sides, where there is room, and never over the floor.
       frame.style.setProperty("--stand-left", `${margins.left}px`);
       frame.style.setProperty("--stand-right", `${margins.right}px`);
+      // And the buttons sit just over it.
+      place.current?.style.setProperty("--hall-top", `${margins.top}px`);
       sized = true;
       draw();
     });
@@ -122,11 +125,11 @@ export function HallScene() {
   }, [opening]);
 
   return (
-    <div className="hall-place">
+    <div ref={place} className="hall-place">
       <div ref={panel} role="img" aria-label={DESCRIPTION[showing]} className="hall-scene">
         <canvas ref={canvas} aria-hidden="true" className="hall-canvas" />
       </div>
-      <StageButtons />
+      <HallButtons />
     </div>
   );
 }

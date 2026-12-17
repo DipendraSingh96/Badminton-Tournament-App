@@ -24,12 +24,8 @@
   justify-content: space-between;
   gap: 16px;
   padding: 22px clamp(16px, 4vw, 48px);
-  /* The hall's buttons are level with it, in the same strip. */
+  /* The hall's buttons can be level with it. */
   pointer-events: none;
-}
-
-.landing-top > * {
-  pointer-events: auto;
 }
 
 .landing-mark {
@@ -40,11 +36,6 @@
   letter-spacing: 0.22em;
   text-transform: uppercase;
   white-space: nowrap;
-}
-
-.landing-top .hall-button {
-  padding: 10px 14px;
-  font-size: 14px;
 }
 
 .landing-mark b {
@@ -242,14 +233,24 @@
   }
 }
 
-/* Where each of the hall's pixels is two of the screen's, all of it takes this much height: a shorter window scrolls a little. */
-@media (min-width: 1121px) and (max-resolution: 1.24dppx) {
+/* The hall needs this much height for each of its pixels to be two of the screen's, by how fine the screen is: a shorter window scrolls a little. */
+@media (min-width: 1201px) {
   .landing-hero {
-    min-height: max(100svh, 868px);
+    min-height: max(100svh, 616px);
+  }
+}
+@media (min-width: 1201px) and (max-resolution: 1.49dppx) {
+  .landing-hero {
+    min-height: max(100svh, 724px);
+  }
+}
+@media (min-width: 1201px) and (max-resolution: 1.24dppx) {
+  .landing-hero {
+    min-height: max(100svh, 884px);
   }
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1200px) {
   .landing-split {
     grid-template-columns: 1fr;
     gap: 28px;

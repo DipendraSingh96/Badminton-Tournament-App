@@ -9,7 +9,7 @@
   bottom: 0;
   /* Behind the ends of the text, where the audience is still faint; the hall itself is in the clear to the right of it. */
   left: 34%;
-  --hall-centre: 0.53;
+  --hall-centre: 0.5;
 }
 
 .hall-scene {
@@ -50,12 +50,12 @@
   opacity: 0;
 }
 
-/* In the strip of bare floor above the desk, level with the page's top bar. */
+/* Just over the hall's top wall (HallScene.tsx says where that is). */
 .hall-stages {
   position: absolute;
   z-index: 2;
-  top: 22px;
-  left: calc(var(--hall-centre) * 100%);
+  top: calc(var(--hall-top, 66px) - 48px);
+  left: 50%;
   display: flex;
   gap: 8px;
   transform: translateX(-50%);
@@ -64,6 +64,17 @@
 .hall-stages .hall-button {
   padding: 10px 14px;
   font-size: 14px;
+}
+
+/* Round, beside the three. */
+.hall-stages .hall-pause {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
 }
 
 /* Secondary: a quiet fill and a hairline, so the page has one yellow button. Solid, as the hall runs behind. */
@@ -106,22 +117,29 @@
 }
 
 /* Under the text on a narrow screen, from edge to edge. */
-@media (max-width: 1120px) {
+@media (max-width: 1200px) {
   .hall-place {
-    --hall-centre: 0.5;
     position: relative;
     inset: auto;
-    height: min(88svh, 620px);
+    height: 540px;
     margin-bottom: 24px;
   }
-  .hall-stages {
-    top: 18px;
+}
+
+/* Wide enough for the hall at twice the size. */
+@media (min-width: 705px) and (max-width: 1200px) {
+  .hall-place {
+    height: 884px;
   }
-  .hall-scene {
-    -webkit-mask-image: var(--fade), linear-gradient(to bottom, transparent, black 6%, black 90%, transparent);
-    mask-image: var(--fade), linear-gradient(to bottom, transparent, black 6%, black 90%, transparent);
-    -webkit-mask-composite: source-in;
-    mask-composite: intersect;
+}
+
+/* A small phone: the four buttons in one line. */
+@media (max-width: 400px) {
+  .hall-stages {
+    gap: 6px;
+  }
+  .hall-stages .hall-button:not(.hall-pause) {
+    padding: 10px 11px;
   }
 }
 

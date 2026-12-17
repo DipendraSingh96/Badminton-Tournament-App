@@ -1,11 +1,9 @@
 import { drawText } from "./font";
 import {
-  ABOVE,
   AWARDS,
-  BELOW,
   BENCHES,
   BOARD,
-  BOTTOM_STAND,
+  BOTTOM_WALL,
   CELL_H,
   CELL_W,
   COURT_LENGTH,
@@ -16,6 +14,7 @@ import {
   DESK_PLACES,
   ENTRANCE,
   HALL_H,
+  HALL_TOP,
   HALL_W,
   MIDDLE_X,
   NET_X,
@@ -23,10 +22,10 @@ import {
   SCOREBOARD,
   SIGNS_INSET,
   STAND_ROW,
+  STAND_ROWS,
   STAND_W,
-  TOP_CUT,
-  TOP_EDGE,
-  inEntrance,
+  TOP_WALL,
+  WALL,
   metres,
   standAt,
 } from "./layout";
@@ -41,19 +40,16 @@ const SIDELINE = Math.round(metres(0.46));
 const SERVICE_LINE = Math.round(NET_X - metres(1.98));
 const LONG_SERVICE = Math.round(metres(0.76));
 
-/**
- * What must be seen, in hall pixels: the floor from side to side, and everything from the desk to the first row along the
- * bottom. The picture is as large as whole pixels allow with that in view.
- */
+/** What must be seen, in hall pixels: the floor from side to side, and everything from wall to wall. The picture is as large as whole pixels allow with that in view. */
 const IN_VIEW_W = RIGHT_STAND - STAND_W;
-const IN_VIEW_H = HALL_H - 2 * STAND_ROW;
-/** Bare floor above the desk for the page's buttons, in CSS pixels; and a little more, in hall pixels, where the window is tall. */
-const BUTTON_STRIP = 78;
-const HEADROOM = 8;
+const IN_VIEW_H = HALL_H;
+/** Room over the hall for the page's buttons, and a little under it, in CSS pixels. */
+const BUTTON_STRIP = 66;
+const FOOT = 10;
 /** How far each court's light reaches, in hall pixels. */
 const LIGHT_RADIUS = 80;
 /** Never smaller than this many of the screen's pixels to one of the hall's. */
-const MIN_SCALE = 2;
+const MIN_SCALE = 1;
 
 /** Everything that never moves: floor, stands, walls, courts, benches, the desk and the boards. */
 export function drawStatic(c: Context, colours: Palette): void {
@@ -61,27 +57,32 @@ export function drawStatic(c: Context, colours: Palette): void {
     c.fillStyle = colour;
     c.fillRect(x, y, w, h);
   };
-  const height = ABOVE + HALL_H + BELOW;
-  fill(colours.floor, 0, -ABOVE, HALL_W, height);
-  for (let y = 4 - ABOVE; y < BOTTOM_STAND; y += 6) fill(colours.floorboard, STAND_W, y, RIGHT_STAND - STAND_W, 1);
+  const inside = BOTTOM_WALL - TOP_WALL;
+  fill(colours.floor, 0, TOP_WALL, HALL_W, inside);
+  for (let y = TOP_WALL + 4; y < BOTTOM_WALL; y += 6) fill(colours.floorboard, STAND_W, y, RIGHT_STAND - STAND_W, 1);
 
-  // The stands, a run of one colour at a time, with a rail along the floor; and the way in under the left one.
-  for (let y = -ABOVE; y < HALL_H + BELOW; y++) {
-    let from = 0;
-    let colour: string | null = null;
-    for (let x = 0; x <= HALL_W; x++) {
-      const spot = x === HALL_W || inEntrance(x, y) ? null : standAt(x + 0.5, y + 0.5);
-      const next = spot ? (spot.depth < 1 ? colours.rail : spot.stair ? (spot.depth % 3 < 1 ? colours.stairEdge : colours.floor) : standColour(colours, spot.row)) : null;
-      if (next === colour) continue;
-      if (colour) fill(colour, from, y, x - from, 1);
-      from = x;
-      colour = next;
+  // The stands: their rows, the stairways through them, and a rail along the floor.
+  for (const [x0, rail] of [
+    [0, STAND_W - 1],
+    [RIGHT_STAND, RIGHT_STAND],
+  ] as const) {
+    for (let r = 0; r < STAND_ROWS; r++) fill(standColour(colours, x0 === 0 ? STAND_ROWS - 1 - r : r), x0 + r * STAND_ROW, TOP_WALL, STAND_ROW, inside);
+    for (let y = TOP_WALL; y < BOTTOM_WALL; y++) {
+      if (!standAt(rail, y)?.stair) continue;
+      fill(colours.floor, x0, y, STAND_W, 1);
+      for (let x = x0; x < x0 + STAND_W; x += 3) fill(colours.stairEdge, x, y, 1, 1);
     }
+    fill(colours.rail, rail, TOP_WALL, 1, inside);
   }
+  // The way in, under the left stand.
+  fill(colours.floor, 0, ENTRANCE.top, STAND_W, ENTRANCE.bottom - ENTRANCE.top);
   fill(colours.dim, 0, ENTRANCE.top, STAND_W, 1);
   fill(colours.dim, 0, ENTRANCE.bottom - 1, STAND_W, 1);
-  // The wall behind the desk.
-  fill(colours.dim, STAND_W + TOP_CUT, TOP_EDGE, RIGHT_STAND - STAND_W - 2 * TOP_CUT, 1);
+  // The walls, from one end to the other.
+  for (const y of [HALL_TOP, BOTTOM_WALL]) {
+    fill(colours.inset, 0, y, HALL_W, WALL);
+    fill(colours.rail, 0, y === HALL_TOP ? y + WALL - 1 : y, HALL_W, 1);
+  }
 
   for (const court of COURT_PLACES) {
     fill(colours.card, court.cellX, court.cellY, CELL_W, CELL_H);
@@ -138,7 +139,7 @@ function drawSigns(c: Context, colours: Palette, hall: Hall): void {
   }
   drawText(c, clock, STAND_W + SIGNS_INSET + 6, y, colours.foreground);
   drawText(c, scoreboard, Math.round(MIDDLE_X - (scoreboard.length * LETTER - 1) / 2), y, colours.accent);
-  drawText(c, counts, RIGHT_STAND - SIGNS_INSET - 4 - counts.length * LETTER, y, colours.muted);
+  drawText(c, counts, RIGHT_STAND - SIGNS_INSET - counts.length * LETTER, y, colours.muted);
 }
 
 /** The place for awards: a mat, and a table with the prizes not given yet. */
@@ -237,7 +238,7 @@ function drawCourt(c: Context, colours: Palette, court: Court, time: number): vo
 /** Everything that moves, over the static layer. */
 export function drawDynamic(c: Context, colours: Palette, hall: Hall, seated: CanvasImageSource, audience: readonly Spectator[], inView: (x: number, y: number) => boolean): void {
   const { time } = hall;
-  c.drawImage(seated, 0, -ABOVE);
+  c.drawImage(seated, 0, HALL_TOP);
   drawSigns(c, colours, hall);
   if (hall.stage === "awards") drawAwards(c, colours, hall);
   // Everyone sitting still is in the picture already: only those who stir are drawn again.
@@ -280,14 +281,15 @@ function context(canvas: HTMLCanvasElement): Context {
   return c;
 }
 
-/** What there is of the stands on either side of the floor, in CSS pixels. */
+/** What there is of the stands on either side of the floor, and how far down the hall starts, in CSS pixels. */
 export interface Margins {
   left: number;
   right: number;
+  top: number;
 }
 
 export interface Renderer {
-  /** Fits the canvas to its place, in CSS pixels, with the middle of the hall this share of the way across; says how much stand that leaves on each side. Clears it: draw again after. */
+  /** Fits the canvas to its place, in CSS pixels, with the middle of the hall this share of the way across; says where that puts it. Clears it: draw again after. */
   resize: (width: number, height: number, pixelRatio: number, centre: number) => Margins;
   draw: (hall: Hall) => void;
 }
@@ -303,9 +305,9 @@ export function createRenderer(canvas: HTMLCanvasElement, colours: Palette): Ren
   const picture = () => {
     const made = document.createElement("canvas");
     made.width = HALL_W;
-    made.height = ABOVE + HALL_H + BELOW;
+    made.height = HALL_H;
     const c = context(made);
-    c.setTransform(1, 0, 0, 1, 0, ABOVE);
+    c.setTransform(1, 0, 0, 1, 0, -HALL_TOP);
     return { made, c };
   };
   const empty = picture();
@@ -321,8 +323,8 @@ export function createRenderer(canvas: HTMLCanvasElement, colours: Palette): Ren
   const buffer = document.createElement("canvas");
   const small = context(buffer);
   let scale = MIN_SCALE;
-  /** The strip for the buttons, in hall pixels. */
-  let strip = 0;
+  /** How far down the hall starts, in hall pixels. */
+  let above = 0;
   let middle = 0.5;
 
   return {
@@ -330,9 +332,10 @@ export function createRenderer(canvas: HTMLCanvasElement, colours: Palette): Ren
       middle = centre;
       const width = Math.max(1, Math.round(panelWidth * (pixelRatio || 1)));
       const height = Math.max(1, Math.round(panelHeight * (pixelRatio || 1)));
-      const buttons = BUTTON_STRIP * (pixelRatio || 1);
-      scale = Math.max(MIN_SCALE, Math.min(Math.floor(width / IN_VIEW_W), Math.floor((height - buttons) / IN_VIEW_H)));
-      strip = Math.ceil(buttons / scale);
+      const room = height - (BUTTON_STRIP + FOOT) * (pixelRatio || 1);
+      scale = Math.max(MIN_SCALE, Math.min(Math.floor(width / IN_VIEW_W), Math.floor(room / IN_VIEW_H)));
+      // The buttons and the hall together in the middle of the height.
+      above = Math.round((BUTTON_STRIP * (pixelRatio || 1) + Math.max(0, room - IN_VIEW_H * scale) / 2) / scale);
       buffer.width = Math.ceil(width / scale);
       buffer.height = Math.ceil(height / scale);
       canvas.width = width;
@@ -348,12 +351,12 @@ export function createRenderer(canvas: HTMLCanvasElement, colours: Palette): Ren
       viewed = "";
       const from = Math.round(buffer.width * middle - HALL_W / 2);
       const css = (pixels: number) => Math.max(0, pixels * scale) / (pixelRatio || 1);
-      return { left: css(from + STAND_W), right: css(buffer.width - from - RIGHT_STAND) };
+      return { left: css(from + STAND_W), right: css(buffer.width - from - RIGHT_STAND), top: css(above) };
     },
     draw(hall) {
       const moved = hall.takeMoves();
       if (hall !== pictured) {
-        seated.c.drawImage(empty.made, 0, -ABOVE);
+        seated.c.drawImage(empty.made, 0, HALL_TOP);
         for (const p of hall.crowd) if (p.state === "in") drawSpectator(seated.c, colours, p, null);
         pictured = hall;
         viewed = "";
@@ -365,8 +368,8 @@ export function createRenderer(canvas: HTMLCanvasElement, colours: Palette): Ren
         }
       }
       const ox = Math.round(buffer.width * middle - HALL_W / 2);
-      const spare = buffer.height - strip - IN_VIEW_H;
-      const oy = Math.round(strip + (spare >= 0 ? Math.min(HEADROOM, spare / 2) : spare * (0.5 + 0.5 * Math.sin(hall.time * 0.1))));
+      const short = Math.max(0, above + IN_VIEW_H - buffer.height);
+      const oy = Math.round(above - HALL_TOP - short * (0.5 - 0.5 * Math.cos(hall.time * 0.1)));
       small.setTransform(1, 0, 0, 1, 0, 0);
       small.fillStyle = colours.background;
       small.fillRect(0, 0, buffer.width, buffer.height);

@@ -1,12 +1,12 @@
 "use client";
 
+import { PauseIcon, PlayIcon } from "@phosphor-icons/react";
 import { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import "./hall.css";
 import type { Stage } from "./stages";
 
 // What the page's buttons and the hall share: whether it is moving, and which
-// part of a tournament it shows. The buttons are in the top bar and among the
-// text, the hall behind them, so it is kept here, around all of it.
+// part of a tournament it shows.
 
 const LESS_MOTION = "(prefers-reduced-motion: reduce)";
 
@@ -54,11 +54,18 @@ export function HallControls({ children }: { children: ReactNode }) {
   return <ControlsContext value={controls}>{children}</ControlsContext>;
 }
 
-export function PauseMotion() {
+function PauseMotion() {
   const { paused, setPaused } = useHallControls();
   return (
-    <button type="button" aria-pressed={paused} onClick={() => setPaused(!paused)} className="hall-button">
-      {paused ? "Play motion" : "Pause motion"}
+    <button
+      type="button"
+      aria-label="Pause motion"
+      aria-pressed={paused}
+      title={paused ? "Play motion" : "Pause motion"}
+      onClick={() => setPaused(!paused)}
+      className="hall-button hall-pause"
+    >
+      {paused ? <PlayIcon weight="fill" aria-hidden="true" /> : <PauseIcon weight="fill" aria-hidden="true" />}
     </button>
   );
 }
@@ -69,11 +76,12 @@ const STAGES: readonly { value: Stage; label: string }[] = [
   { value: "awards", label: "Awards" },
 ];
 
-/** Shows a part of a tournament in the hall; the one it has got to is marked. */
-export function StageButtons() {
+/** Over the hall: stops and starts it, and shows a part of a tournament in it; the one it has got to is marked. */
+export function HallButtons() {
   const { showing, open } = useHallControls();
   return (
     <div role="group" aria-label="See a tournament" className="hall-stages">
+      <PauseMotion />
       {STAGES.map(({ value, label }) => (
         <button key={value} type="button" aria-pressed={showing === value} onClick={() => open(value)} className="hall-button">
           {label}

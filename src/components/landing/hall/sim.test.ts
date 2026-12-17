@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BENCHES, CELL_H, CELL_W, COUNTER_Y, COURT_LENGTH, COURT_MIDDLE, COURT_PLACES, COURT_WIDTH, DESK, DOOR, INNER_LANES, MATCH_COURTS, MIDDLE_X, NET_X, STAND_SEATS, TOP_AISLE, courtAt, inEntrance, standAt, type CourtPlace, type Point } from "./layout";
+import { BENCHES, BOTTOM_WALL, CELL_H, CELL_W, COUNTER_Y, COURT_LENGTH, COURT_MIDDLE, COURT_PLACES, COURT_WIDTH, DESK, DOOR, INNER_LANES, MATCH_COURTS, MIDDLE_X, NET_X, STAND_SEATS, TOP_AISLE, TOP_WALL, courtAt, inEntrance, standAt, type CourtPlace, type Point } from "./layout";
 import { createHall, createSeats, isLive, route, signsOf, takeSeat, winsMatch, type Hall, type Walker } from "./sim";
 import { spotOf } from "./sprites";
 
@@ -199,9 +199,9 @@ describe("how players move through the hall", () => {
 describe("the stands", () => {
   it("have every seat in the stands, off the floor and off the way in, with people facing the courts", () => {
     expect(STAND_SEATS.filter((seat) => inEntrance(seat.x, seat.y) || standAt(seat.x, seat.y)?.face !== seat.face)).toEqual([]);
-    // All seven sides have people: left, right, bottom, and the four cut corners.
-    expect(new Set(STAND_SEATS.map((seat) => seat.face)).size).toBe(7);
-    // The floor between the cut corners at the top is bare.
+    // Between the walls, on the left and the right, and nowhere else.
+    expect(new Set(STAND_SEATS.map((seat) => seat.face))).toEqual(new Set([0, 2]));
+    expect(STAND_SEATS.filter((seat) => seat.y - 3 < TOP_WALL || seat.y + 3 > BOTTOM_WALL)).toEqual([]);
     expect(standAt(MIDDLE_X, -60)).toBeNull();
     for (const c of COURT_PLACES) for (const [x, y] of [[c.cellX, c.cellY], [c.cellX + CELL_W, c.cellY + CELL_H]] as const) expect(standAt(x, y)).toBeNull();
     for (const b of BENCHES) expect(standAt(b.x, b.y + b.h)).toBeNull();
@@ -280,6 +280,16 @@ describe("the crowd", () => {
       // Five seconds after one sets off, next to nobody is still on their feet.
       if (hall.lastWave !== null && hall.time - hall.lastWave > 5 && hall.crowd.filter((p) => p.up > 0).length < hall.crowd.length / 10) settled++;
     }
+    // A thin line of people: never more than a small share of them on their feet for it.
+    const calm = createHall(11, "awards");
+    let most = 0;
+    for (let n = 0; n < 1.9 / STEP; n++) calm.step(STEP);
+    for (let n = 0; n < 2 / STEP; n++) {
+      calm.step(STEP);
+      most = Math.max(most, calm.crowd.filter((p) => p.up > 0).length / calm.crowd.filter((p) => p.state === "in").length);
+    }
+    expect(most).toBeGreaterThan(0.01);
+    expect(most).toBeLessThan(0.12);
     const gaps = starts.slice(1).map((t, i) => t - starts[i]!);
     expect(starts.length).toBeGreaterThan(35);
     expect(Math.min(...gaps)).toBeGreaterThanOrEqual(6 - 2 * STEP);
@@ -406,7 +416,7 @@ describe("registration", () => {
     }
     expect(byes.size).toBe(2);
     expect([...waits.keys()].sort()).toEqual([...byes].sort());
-    expect(Math.min(...waits.values())).toBeGreaterThan(7);
+    expect(Math.min(...waits.values())).toBeGreaterThan(12);
     expect(fedUp).toEqual(byes);
     expect(said).toBeGreaterThan(0);
     expect(farFromNet).toBe(0);

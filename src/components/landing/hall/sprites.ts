@@ -1,4 +1,4 @@
-import { FORWARD, pointInStand, stairAlong, type StandSeat } from "./layout";
+import { stairHeight, standX, type StandSeat } from "./layout";
 import type { Palette } from "./palette";
 
 /** A shirt's colour, by its place in the palette. */
@@ -118,87 +118,47 @@ const leaning = (p: Spectator, time: number): boolean => Math.sin(time * 2 + p.p
 export const stirring = (p: Spectator, time: number): boolean => p.state === "in" && (p.up > 0 || leaning(p, time));
 
 /** How far it is from someone's seat along their row to the stairway. */
-export const alongRow = (p: StandSeat): number => stairAlong(p.face, p.stair, p.depth) - p.along;
+export const alongRow = (p: StandSeat): number => stairHeight(p.stair) - p.y;
 
 /** Where someone in the stands is: in their seat, on their way along their row, or on the stairway behind it. */
 export function spotOf(p: Spectator): readonly [number, number] {
   if (p.state === "in") return [p.x, p.y];
   const row = alongRow(p);
   const onStairs = p.away - Math.abs(row);
-  const depth = p.depth + Math.max(0, onStairs);
-  const [x, y] = pointInStand(p.face, onStairs > 0 ? stairAlong(p.face, p.stair, depth) : p.along + Math.sign(row) * p.away, depth);
-  return [Math.round(x), Math.round(y)];
+  if (onStairs > 0) return [Math.round(standX(p.face, p.depth + onStairs)), stairHeight(p.stair)];
+  return [p.x, Math.round(p.y + Math.sign(row) * p.away)];
 }
-
-/** Someone facing a corner: as big as the others, rounded, with their head towards the corner. Steps forward along one way, and back along the other. */
-const SLANTED_BODY: readonly Offset[] = [
-  [-1, -1],
-  [-2, 0],
-  [-1, 0],
-  [-2, 1],
-  [-1, 1],
-  [0, 1],
-  [1, 1],
-  [-1, 2],
-  [0, 2],
-];
-const SLANTED_ARMS: readonly Offset[] = [
-  [-1, -2],
-  [2, 1],
-];
 
 /**
- * One of the audience, the size of anyone else in the hall: shoulders across
- * the way they face, their back behind, and their head. `x`, `y` is the middle
- * of their shoulders.
+ * One of the audience: a plain block with a head, as broad as a player's
+ * shoulders. `x`, `y` is the middle of it. On their feet, both arms go up and
+ * out past the rest of the row, so a wave shows.
  */
-function drawSeated(c: CanvasRenderingContext2D, x: number, y: number, face: Spectator["face"], shirt: string, hair: string, arms: boolean): void {
-  const [fx, fy] = FORWARD[face];
+function drawSeated(c: CanvasRenderingContext2D, x: number, y: number, forward: 1 | -1, shirt: string, hair: string, arms: boolean): void {
   c.fillStyle = shirt;
-  if (fx && fy) {
-    for (const [u, back] of SLANTED_BODY) c.fillRect(x + u * fx, y - back * fy, 1, 1);
-    if (arms) for (const [u, back] of SLANTED_ARMS) c.fillRect(x + u * fx, y - back * fy, 1, 1);
-    c.fillStyle = hair;
-    c.fillRect(x, y, 1, 1);
-    c.fillRect(x + fx, y, 1, 1);
-    c.fillRect(x, y + fy, 1, 1);
-  } else if (fx) {
-    c.fillRect(x, y - 2, 1, 5);
-    c.fillRect(x - fx, y - 1, 1, 3);
-    c.fillRect(x + fx, y - 1, 1, 3);
-    if (arms) {
-      c.fillRect(x + fx, y - 3, 1, 1);
-      c.fillRect(x + fx, y + 3, 1, 1);
-    }
-    c.fillStyle = hair;
-    c.fillRect(Math.min(x, x + fx), y, 2, 1);
-    c.fillRect(x, y - 1, 1, 1);
-  } else {
-    c.fillRect(x - 2, y, 5, 1);
-    c.fillRect(x - 1, y - fy, 3, 1);
-    c.fillRect(x - 1, y + fy, 3, 1);
-    if (arms) {
-      c.fillRect(x - 3, y + fy, 1, 1);
-      c.fillRect(x + 3, y + fy, 1, 1);
-    }
-    c.fillStyle = hair;
-    c.fillRect(x, Math.min(y, y + fy), 1, 2);
-    c.fillRect(x - 1, y, 1, 1);
+  c.fillRect(x - 1, y - 2, 3, 5);
+  if (arms) {
+    const hands = Math.min(x + forward, x + 2 * forward);
+    c.fillRect(hands, y - 3, 2, 1);
+    c.fillRect(hands, y + 3, 2, 1);
   }
+  c.fillStyle = hair;
+  c.fillRect(Math.min(x, x + forward), y, 2, 1);
 }
+
+const forwardOf = (p: Spectator): 1 | -1 => (p.face === 0 ? 1 : -1);
 
 /** Someone in the stands: sitting still, leaning forward, or on their feet with arms out. No time given: sitting still. */
 export function drawSpectator(c: CanvasRenderingContext2D, colours: Palette, p: Spectator, time: number | null): void {
   const still = time === null || p.state !== "in";
   const cheering = !still && p.up > 0;
-  const step = (cheering ? 1 : 0) + (!still && leaning(p, time) ? 1 : 0);
-  const [fx, fy] = FORWARD[p.face];
+  const step = cheering ? 2 : !still && leaning(p, time) ? 1 : 0;
   const [x, y] = spotOf(p);
-  drawSeated(c, x + fx * step, y + fy * step, p.face, colours[p.shirt], colours.accentForeground, cheering);
+  drawSeated(c, x + forwardOf(p) * step, y, forwardOf(p), colours[p.shirt], colours.accentForeground, cheering);
 }
 
 /** Puts back the empty seat under someone who was sitting still. */
 export function clearSeat(c: CanvasRenderingContext2D, colours: Palette, p: Spectator): void {
   const seat = standColour(colours, p.row);
-  drawSeated(c, p.x, p.y, p.face, seat, seat, false);
+  drawSeated(c, p.x, p.y, forwardOf(p), seat, seat, false);
 }

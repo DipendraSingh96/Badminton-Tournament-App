@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
 import { HallScene } from "@/components/landing/hall/HallScene";
-import { HallControls, PauseMotion } from "@/components/landing/hall/controls";
+import { HallControls } from "@/components/landing/hall/controls";
 import "./landing.css";
 
 const HEADLINE = "Plan a tournament that fits and pays";
@@ -18,7 +18,6 @@ export default function Home() {
             <b />
             Tournament planner
           </span>
-          <PauseMotion />
         </header>
 
         <div className="landing-split">
