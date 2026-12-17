@@ -5,15 +5,15 @@ import { HallButtons, useHallControls } from "./controls";
 import "./hall.css";
 import { readPalette } from "./palette";
 import { createRenderer } from "./render";
-import { createHall, type Hall } from "./sim";
+import { createHall, type Hall, type Podium } from "./sim";
 import type { Stage } from "./stages";
 
 /** The same hall every time. */
 const SEED = 11;
 /** Seconds each stage has been going when it opens. */
-const HEAD_START: Readonly<Record<Stage, number>> = { registration: 2.5, tournament: 2, awards: 0.5 };
+const HEAD_START: Readonly<Record<Stage, number>> = { registration: 2.5, tournament: 2, finals: 2.5, awards: 0.5 };
 /** And when it is shown as a still picture: the crowd at the desk, and the champion with the cup. */
-const STILL_AT: Readonly<Record<Stage, number>> = { registration: 8, tournament: 2, awards: 19 };
+const STILL_AT: Readonly<Record<Stage, number>> = { registration: 8, tournament: 2, finals: 6, awards: 19 };
 const STEP = 1 / 30;
 /** A frame moves the hall on by this much at most, however late it is. */
 const LONGEST_FRAME = 0.05;
@@ -26,7 +26,8 @@ const FADE_MS = 150;
 const DESCRIPTION: Readonly<Record<Stage, string>> = {
   registration: "Animated top-down view of a ten-court badminton hall: players come in, register at the control desk and go to the benches",
   tournament: "Animated top-down view of a ten-court badminton hall during a tournament, with a match on every court and an audience on both sides",
-  awards: "Animated top-down view of a badminton hall after the finals: third, second and first are given their prizes",
+  finals: "Animated top-down view of a badminton hall during the finals: two semi-finals side by side, then the final, with players and the audience gathered round",
+  awards: "Animated top-down view of a badminton hall after the finals: the pairs who came third, second and first are given their prizes",
 };
 
 interface Engine {
@@ -53,6 +54,17 @@ export function HallScene() {
       if (hall && sized) renderer.draw(hall);
     };
 
+    let change = 0;
+    /** Fades the picture out, changes it, and lets it come back. */
+    const fade = (run: () => void) => {
+      window.clearTimeout(change);
+      screen.dataset.changing = "";
+      change = window.setTimeout(() => {
+        run();
+        delete screen.dataset.changing;
+      }, FADE_MS);
+    };
+
     let request = 0;
     let last: number | null = null;
     let still = true;
@@ -62,6 +74,14 @@ export function HallScene() {
       const wasPlaying = hall.playing;
       hall.step(last === null ? FIRST_FRAME : Math.min(LONGEST_FRAME, (now - last) / 1000 || FIRST_FRAME));
       if (hall.playing && !wasPlaying) reach("tournament");
+      if (hall.over) podium = hall.podium;
+      if (hall.skip && !skipping) {
+        skipping = true;
+        fade(() => {
+          skipping = false;
+          hall?.skip?.();
+        });
+      }
       last = now;
       draw();
     };
@@ -72,21 +92,19 @@ export function HallScene() {
       if (!still && !document.hidden) request = requestAnimationFrame(tick);
     };
 
-    let change = 0;
+    /** Who won the finals, if they have been watched to the end. */
+    let podium: Podium | undefined;
+    let skipping = false;
     const begin = (stage: Stage) => {
-      hall = createHall(SEED, stage);
+      skipping = false;
+      hall = createHall(SEED, stage, stage === "awards" ? podium : undefined);
       for (let t = 0; t < (still ? STILL_AT : HEAD_START)[stage]; t += STEP) hall.step(STEP);
       draw();
     };
     engine.current = {
       open(stage, changing) {
-        window.clearTimeout(change);
-        if (!changing) return begin(stage);
-        screen.dataset.changing = "";
-        change = window.setTimeout(() => {
-          begin(stage);
-          delete screen.dataset.changing;
-        }, FADE_MS);
+        if (changing) fade(() => begin(stage));
+        else begin(stage);
       },
       pause(pause) {
         still = pause;

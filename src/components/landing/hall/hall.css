@@ -133,13 +133,24 @@
   }
 }
 
-/* A small phone: the four buttons in one line. */
-@media (max-width: 400px) {
+/* A phone: the five buttons in one line. */
+@media (max-width: 480px) {
   .hall-stages {
-    gap: 6px;
+    gap: 5px;
   }
   .hall-stages .hall-button:not(.hall-pause) {
-    padding: 10px 11px;
+    padding: 11px 7px;
+    font-size: 13px;
+  }
+}
+
+@media (max-width: 380px) {
+  .hall-stages {
+    gap: 4px;
+  }
+  .hall-stages .hall-button:not(.hall-pause) {
+    padding: 11px 5px;
+    font-size: 12px;
   }
 }
 

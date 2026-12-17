@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BENCHES, BOTTOM_WALL, CELL_H, CELL_W, COUNTER_Y, COURT_LENGTH, COURT_MIDDLE, COURT_PLACES, COURT_WIDTH, DESK, DOOR, INNER_LANES, MATCH_COURTS, MIDDLE_X, NET_X, STAND_SEATS, TOP_AISLE, TOP_WALL, courtAt, inEntrance, standAt, type CourtPlace, type Point } from "./layout";
-import { createHall, createSeats, isLive, route, signsOf, takeSeat, winsMatch, type Court, type Fixture, type Hall, type Team, type Walker } from "./sim";
+import { createHall, createSeats, isLive, route, signsOf, takeSeat, winsMatch, type Court, type Fixture, type Hall, type Player, type Score, type Side, type Team, type Walker } from "./sim";
 import { TEAM_COLOURS, toldApart } from "./palette";
 import { spotOf, type Outfit } from "./sprites";
 
@@ -262,7 +262,7 @@ describe("the stands", () => {
       hall.step(STEP);
       if (here(hall) > last) grew++;
       last = here(hall);
-      if (hall.sign === "CHAMPION" && forChampion === 0) forChampion = last;
+      if (hall.sign === "CHAMPIONS" && forChampion === 0) forChampion = last;
     }
     expect(grew).toBe(0);
     expect(forChampion).toBeGreaterThan(0.35);
@@ -700,9 +700,80 @@ describe("partners", () => {
   });
 });
 
+describe("the finals", () => {
+  /** Plays them to the end, skipping as the page does. */
+  const play = (seed: number, dt: number) => {
+    const hall = createHall(seed, "finals");
+    const problems = new Set<string>();
+    const results: { n: number; score: Score; players: Player[]; winner: Side }[] = [];
+    const before = hall.courts.map((c) => c.state);
+    let skips = 0;
+    let wait = 0;
+    let wasOver = 0;
+    while (!hall.over && hall.time < 600) {
+      hall.step(dt);
+      if (hall.skip && (wait += dt) > 0.15) {
+        hall.skip();
+        wait = 0;
+        skips++;
+        if (hall.courts.some((c) => c.winner !== null)) problems.add("skipped past the end");
+      }
+      hall.courts.forEach((c, i) => {
+        if (c.state === "handshake" && before[i] !== "handshake") results.push({ n: c.n, score: [...c.score], players: c.players, winner: c.score[0] > c.score[1] ? 0 : 1 });
+        before[i] = c.state;
+        if (c.players.length > 0 && c.n !== 5 && c.n !== 6) problems.add("a match somewhere else");
+      });
+      const inPlay = hall.courts.filter((c) => isLive(c) && c.state !== "handshake");
+      const standing = hall.walkers.filter((w) => w.kind === "player" && !w.sitting && w.path.length === 0 && !w.then && !w.arrived);
+      for (const c of inPlay) {
+        for (const w of standing) {
+          const [x, y] = [w.x - c.x, w.y - c.y];
+          if (x > -9 && x < COURT_LENGTH + 8 && y > -21 && y < COURT_WIDTH + 20) problems.add("too close to a sideline");
+          if (Math.abs(x - NET_X) < 10 && y < 0 && y > -40) problems.add("in front of the umpire");
+        }
+        if (inPlay.length === 2 && standing.some((w) => Math.abs(w.x - MIDDLE_X) < 35 && Math.abs(w.y - c.y - COURT_MIDDLE) < 30)) problems.add("between two courts in play");
+      }
+    }
+    if (hall.over) wasOver = hall.time;
+    // Everyone who is out has found a place round the final.
+    if (hall.walkers.some((w) => w.kind === "player" && w.sitting)) problems.add("left on a bench");
+    return { hall, problems, results, skips, wasOver };
+  };
+
+  it("are two semi-finals, then the winners in the final, with the others gathered round well clear of play", LONG, () => {
+    for (const [seed, dt] of [[11, 1 / 60], [11, 1 / 30], [11, 0.05], [5, 1 / 30], [23, 1 / 30], [71, 1 / 30], [104, 1 / 45]] as const) {
+      const { hall, problems, results, skips, wasOver } = play(seed, dt);
+      expect({ seed, dt, problems: [...problems], skips, courts: results.map((r) => r.n).sort() }).toEqual({ seed, dt, problems: [], skips: 1, courts: [5, 5, 6] });
+      for (const { score, winner } of results) expect(winsMatch(score, winner)).toBe(true);
+      const shirts = (r: (typeof results)[number], side: Side) => new Set(r.players.filter((p) => p.side === side).map((p) => p.shirt));
+      const [a, b, last] = results as [(typeof results)[0], (typeof results)[0], (typeof results)[0]];
+      const through = [a, b].map((r) => [...shirts(r, r.winner)][0]);
+      const losers = [a, b].map((r) => [...shirts(r, r.winner === 0 ? 1 : 0)][0]);
+      expect(last.n).toBe(5);
+      expect(new Set(last.players.map((p) => p.shirt))).toEqual(new Set(through));
+      expect(hall.podium.first).toBe([...shirts(last, last.winner)][0]);
+      expect(hall.podium.second).toBe([...shirts(last, last.winner === 0 ? 1 : 0)][0]);
+      expect(new Set(hall.podium.third)).toEqual(new Set(losers));
+      expect(wasOver).toBeGreaterThan(90);
+      expect(wasOver).toBeLessThan(420);
+      expect(signsOf(hall)).toMatchObject({ scoreboard: "CHAMPIONS", counts: "FINAL" });
+    }
+  });
+
+  it("gather people on the empty courts beside it, and fill the front of the stand", LONG, () => {
+    const hall = createHall(11, "finals");
+    for (let k = 0; k < 10 / STEP; k++) hall.step(STEP);
+    const on = (n: number) => hall.walkers.filter((w) => courtAt([w.x, w.y])?.n === n && w.kind === "player").length;
+    expect([3, 4, 7, 8].every((n) => on(n) >= 4)).toBe(true);
+    for (const face of [0, 2]) expect(hall.crowd.filter((p) => p.face === face && p.state === "front").length).toBeGreaterThan(12);
+    expect(signsOf(hall)).toMatchObject({ counts: "SEMI-FINALS" });
+  });
+});
+
 describe("awards", () => {
-  it("gives third, second and first their prizes, in that order, with no match going on", () => {
-    const hall = createHall(11, "awards");
+  it("call up both pairs in third, then second, then the champions, in the colours they played in, with no match going on", () => {
+    const podium = { first: 2, second: 7, third: [10, 1] } as const;
+    const hall = createHall(11, "awards", podium);
     const order: number[] = [];
     let played = 0;
     for (let k = 0; k < MINUTE; k++) {
@@ -712,11 +783,14 @@ describe("awards", () => {
     }
     expect(order).toEqual([3, 2, 1]);
     expect(played).toBe(0);
+    expect(hall.over).toBe(false);
     expect(hall.walkers.filter((w) => w.kind === "presenter")).toHaveLength(2);
-    expect(signsOf(hall)).toMatchObject({ scoreboard: "CHAMPION", counts: "ALL GAMES PLAYED" });
-    // The three stand apart, with their prizes, and stay.
+    expect(signsOf(hall)).toMatchObject({ scoreboard: "CHAMPIONS", counts: "ALL GAMES PLAYED" });
+    const shirts = (place: number) => hall.walkers.filter((w) => w.prize === place).map((w) => w.shirt);
+    expect([shirts(1), shirts(2), shirts(3)]).toEqual([[2, 2], [7, 7], [10, 10, 1, 1].sort((a, b) => [10, 1].indexOf(a) - [10, 1].indexOf(b))]);
+    expect(hall.walkers.filter((w) => w.cup)).toHaveLength(1);
+    // Everyone with a prize stands clear of the others, and stays.
     const winners = hall.walkers.filter((w) => w.prize);
-    expect(winners).toHaveLength(3);
-    expect(new Set(winners.map((w) => w.x)).size).toBe(3);
+    winners.forEach((a, k) => winners.slice(k + 1).forEach((b) => expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(7)));
   });
 });

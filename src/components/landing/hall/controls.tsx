@@ -73,6 +73,7 @@ function PauseMotion() {
 const STAGES: readonly { value: Stage; label: string }[] = [
   { value: "registration", label: "Registration" },
   { value: "tournament", label: "Mid-tournament" },
+  { value: "finals", label: "Finals" },
   { value: "awards", label: "Awards" },
 ];
 

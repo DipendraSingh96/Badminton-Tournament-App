@@ -1,4 +1,4 @@
-import { COUNTER_Y, COURT_LENGTH, COURT_MIDDLE, COURT_WIDTH, DESK, NET_X, type Point } from "./layout";
+import { COUNTER_Y, COURT_LENGTH, COURT_MIDDLE, COURT_WIDTH, DESK, NET_X, WATCH_FROM, type Point } from "./layout";
 import { isLive, otherSide, type Court, type Flight, type Player, type Seat, type Side, type Walker } from "./sim";
 
 // Small things that happen now and then while play is on: a close finish that
@@ -13,25 +13,8 @@ const INJURY = { first: 62, every: [105, 135] } as const;
 /** Most people who get up to watch a close finish, and how many stay on the benches. */
 const ONLOOKERS = 12;
 const STAY_SEATED = 2;
-/** Behind the back line at either end, in an arc: never along the sides, where they would be in the way. Places for two, next to each other. */
-const ARC: readonly (readonly [Point, Point])[] = [
-  [
-    [16, 15],
-    [16, 26],
-  ],
-  [
-    [11, -5],
-    [14, 5],
-  ],
-  [
-    [14, 36],
-    [11, 46],
-  ],
-];
-const BEHIND_A_COURT = ARC.flatMap(([a, b]) => [
-  [a, b].map(([x, y]): Point => [-x, y]),
-  [a, b].map(([x, y]): Point => [COURT_LENGTH - 1 + x, y]),
-]);
+/** Behind the back lines, at either end in turn: never along the sides, where the next court is in use. */
+const BEHIND_A_COURT = WATCH_FROM.left.flatMap((place, k) => [place, WATCH_FROM.right[k]!]);
 
 /** What the moments need of the hall. */
 export interface Floor {

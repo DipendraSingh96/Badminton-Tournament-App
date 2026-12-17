@@ -101,18 +101,80 @@ export const BENCHES: readonly BenchPlace[] = Array.from({ length: ROWS }, (_, r
   ];
 }).flat();
 
-/** Awards: the two presenters with the prizes behind them, the winners in front, and everyone else in rows facing them. */
+/** Awards: the two presenters with the prizes behind them, the winners in front, and everyone else in rows facing them. Places are for pairs, side by side. */
 export const AWARDS = {
+  mat: { x: MIDDLE_X - 28, y: 8, w: 58, h: 22 },
   table: { x: MIDDLE_X - 14, y: 2, w: 28, h: 5 },
   presenters: [
     [MIDDLE_X - 6, 12],
     [MIDDLE_X + 6, 12],
   ],
-  /** Where a prize is handed over, and where third, second and first stand with theirs. */
-  receive: [MIDDLE_X, 20],
-  places: { 1: [MIDDLE_X, 21], 2: [MIDDLE_X - 13, 21], 3: [MIDDLE_X + 13, 21] },
-  rows: { x: MIDDLE_X - 40, y: 35, gap: 8, across: 11, deep: 2 },
-} as const satisfies { [key: string]: unknown; presenters: readonly Point[]; receive: Point };
+  /** Where prizes are handed over: one pair in the middle, or two. */
+  receive: [
+    [MIDDLE_X - 5, 20],
+    [MIDDLE_X + 5, 20],
+  ],
+  receiveTwo: [
+    [MIDDLE_X - 15, 20],
+    [MIDDLE_X - 5, 20],
+    [MIDDLE_X + 5, 20],
+    [MIDDLE_X + 15, 20],
+  ],
+  /** Where first, second and third stand with theirs; third is two pairs. */
+  first: [
+    [MIDDLE_X - 5, 22],
+    [MIDDLE_X + 5, 22],
+  ],
+  second: [
+    [MIDDLE_X - 24, 22],
+    [MIDDLE_X - 15, 22],
+  ],
+  third: [
+    [MIDDLE_X + 16, 17],
+    [MIDDLE_X + 25, 17],
+    [MIDDLE_X + 16, 26],
+    [MIDDLE_X + 25, 26],
+  ],
+  rows: { x: MIDDLE_X - 44, y: 36, gap: 8, across: 12, deep: 2 },
+} as const;
+
+/** Places for two to stand and watch, next to each other, from a court's corner. */
+export type PlaceForTwo = readonly [Point, Point];
+/** Behind the back line at either end, in an arc. */
+const ARC: readonly PlaceForTwo[] = [
+  [
+    [16, 15],
+    [16, 26],
+  ],
+  [
+    [11, -5],
+    [14, 5],
+  ],
+  [
+    [14, 36],
+    [11, 46],
+  ],
+];
+/** Along the sides, where the next court is empty: well back from the sidelines, and not in front of the umpire. */
+const FROM_THE_SIDELINE = metres(3) + 2;
+const ALONG = (y: number, places: readonly number[]): PlaceForTwo[] =>
+  places.map((x, k) => [
+    [x, y + (k % 2) * 2],
+    [x + 10, y + ((k + 1) % 2) * 2],
+  ]);
+export const WATCH_FROM = {
+  left: ARC.map(([a, b]): PlaceForTwo => [
+    [-a[0], a[1]],
+    [-b[0], b[1]],
+  ]),
+  right: ARC.map(([a, b]): PlaceForTwo => [
+    [COURT_LENGTH - 1 + a[0], a[1]],
+    [COURT_LENGTH - 1 + b[0], b[1]],
+  ]),
+  // With a second row behind, for the final.
+  above: [...ALONG(-FROM_THE_SIDELINE - 2, [22, 62, 2, 82]), ...ALONG(-FROM_THE_SIDELINE - 14, [18, 68, -2])],
+  below: ALONG(COURT_WIDTH - 1 + FROM_THE_SIDELINE, [22, 62, 2, 82, 42]),
+} as const;
 
 /** Where the clock and the counts begin and end. */
 export const SIGNS_INSET = 12;

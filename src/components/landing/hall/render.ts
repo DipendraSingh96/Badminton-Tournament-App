@@ -144,9 +144,9 @@ function drawSigns(c: Context, colours: Palette, hall: Hall): void {
 
 /** The place for awards: a mat, and a table with the prizes not given yet. */
 function drawAwards(c: Context, colours: Palette, hall: Hall): void {
-  const { table, rows } = AWARDS;
+  const { mat, table, rows } = AWARDS;
   c.fillStyle = colours.mat;
-  c.fillRect(MIDDLE_X - 24, 8, 48, 20);
+  c.fillRect(mat.x, mat.y, mat.w, mat.h);
   c.fillStyle = colours.inset;
   c.fillRect(table.x, table.y, table.w, table.h);
   const given = new Set(hall.walkers.map((w) => w.prize));
@@ -272,6 +272,7 @@ export function drawDynamic(c: Context, colours: Palette, hall: Hall, seated: Ca
       tube: w.tube,
       box: w.box,
       prize: w.prize,
+      cup: w.cup,
       giving: w.giving > 0,
       sad: w.sad,
       arms: (w.hopping || w.cheering) && Math.sin(time * 9 + w.x) > 0,

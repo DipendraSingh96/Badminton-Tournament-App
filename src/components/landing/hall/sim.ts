@@ -28,6 +28,7 @@ import {
   stairsBeside,
   standX,
   type CourtPlace,
+  type Face,
   type Point,
   type StandSeat,
 } from "./layout";
@@ -73,7 +74,7 @@ const LET_CATCH_UP = 3;
 /** No more arrivals once this many players are about (those on court aside). */
 const MAX_WAITING_PLAYERS = 22;
 /** Saturday: registration at half past eight, play in full swing at twelve minutes past ten, awards at five. */
-const OPENING_MINUTE: Readonly<Record<Stage, number>> = { registration: 8 * 60 + 30, tournament: 10 * 60 + 12, awards: 17 * 60 };
+const OPENING_MINUTE: Readonly<Record<Stage, number>> = { registration: 8 * 60 + 30, tournament: 10 * 60 + 12, finals: 15 * 60 + 55, awards: 17 * 60 };
 /** Mid-tournament opens with one match at twenty all, and one nearly over, so that others are soon called. */
 const NEARLY_OVER: { court: number; score: Readonly<Score> } = { court: 2, score: [18, 9] };
 const CLOSE_MATCH: { court: number; score: Readonly<Score> } = { court: 5, score: [20, 20] };
@@ -226,6 +227,8 @@ export interface Walker {
   patience: number;
   /** The place they have a prize for. */
   prize: Place | null;
+  /** It is the cup. */
+  cup: boolean;
   /** Seconds of handing something over left. */
   giving: number;
   tube: boolean;
@@ -374,6 +377,8 @@ export interface Court extends CourtPlace {
   winner: Side | null;
   /** The match ended because someone was hurt. */
   retired: boolean;
+  /** What its players do after the match, in place of going to the desk. */
+  then: ((winners: Walker[], losers: Walker[]) => void) | null;
   /** Players on their way to it. */
   called: Walker[];
 }
@@ -395,6 +400,8 @@ const SHORT_HANDED: readonly Stance[] = [
 
 /** Is a match under way on a court (not a warm-up, a knock-up or a wait)? */
 export const isLive = (c: Court): boolean => !c.warmUp && c.players.length > 0 && c.knockUp === 0 && c.state !== "waiting" && c.state !== "bye";
+
+const samePlace = (a: Point, b: Point): boolean => a[0] === b[0] && a[1] === b[1];
 
 const unlike = (a: Outfit, b: Outfit): boolean => typeof a !== "number" || typeof b !== "number" || toldApart(a, b);
 
@@ -420,6 +427,13 @@ export interface DeskStaff {
   x: number;
   y: number;
   look: number;
+}
+
+/** The last four, by their colours. Third place is shared. */
+export interface Podium {
+  first: number;
+  second: number;
+  third: readonly [number, number];
 }
 
 /** What a stage works the hall with. */
@@ -460,6 +474,24 @@ export interface Kit {
   handOver: () => void;
   /** Gets about this share of the whole audience on its feet. */
   applaud: (share: number) => void;
+  goTogether: (who: readonly Walker[], to: readonly Point[], then: (w: Walker) => void) => void;
+  /** Puts two pairs on a court, part-way through their match. */
+  startAt: (c: Court, teams: readonly [Team, Team], score: Readonly<Score>) => void;
+  /** Two pairs to a court, to knock up and then play from love all. */
+  callTo: (c: Court, home: readonly Walker[], away: readonly Walker[]) => void;
+  /** Something on the scoreboard for a while; and what stands in place of the counts. */
+  say: (text: string, seconds: number) => void;
+  caption: (text: string) => void;
+  /** The audience beside a court fills this many rows at the front; and goes back, on one side of the hall. */
+  crowdToFront: (c: Court, rows?: number) => void;
+  crowdBack: (face?: Face) => void;
+  /** Offers to skip ahead: whoever shows the hall does it when the picture has faded out. */
+  offerSkip: (skip: () => void) => void;
+  /** Who won, from the finals; or for the awards. */
+  podium: Podium;
+  won: (podium: Podium) => void;
+  /** This part of the tournament is over. */
+  finish: () => void;
 }
 
 export interface Hall {
@@ -493,10 +525,21 @@ export interface Hall {
   readonly calling: { court: Court | null; left: number };
   /** The match everyone is watching, at twenty all and after. */
   readonly nailBiter: Court | null;
+  /** What stands in place of the counts. */
+  readonly caption: string | null;
+  /** Skips ahead, if there is something to skip: meant for when the picture has faded out. */
+  readonly skip: (() => void) | null;
+  /** The last four: as they were given, or as the finals have turned out. */
+  readonly podium: Podium;
+  /** This part of the tournament is over, and the next can begin. */
+  readonly over: boolean;
   step: (dt: number) => void;
 }
 
-export function createHall(seed: number, stage: Stage): Hall {
+/** The four pairs in the finals, and how it turns out if nobody has watched. */
+export const LAST_FOUR: Podium = { first: 7, second: 10, third: [1, 2] };
+
+export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_FOUR): Hall {
   const random = seededRandom(seed);
   const walkers: Walker[] = [];
   const seats = createSeats();
@@ -507,7 +550,7 @@ export function createHall(seed: number, stage: Stage): Hall {
   let time = 0;
   let clock = OPENING_MINUTE[stage];
   let open = true;
-  let playing = stage === "tournament";
+  let playing = stage === "tournament" || stage === "finals";
   let sign: string | null = null;
   let registered = 0;
   let expected: number | null = null;
@@ -519,6 +562,10 @@ export function createHall(seed: number, stage: Stage): Hall {
   /** How far round the stands the wave is; null between waves. */
   let wave: number | null = null;
   let lastWave: number | null = null;
+  let caption: string | null = null;
+  let skip: (() => void) | null = null;
+  let podium = lastFour;
+  let finished = false;
 
   const courts: Court[] = COURT_PLACES.map((place) => ({
     ...place,
@@ -536,6 +583,7 @@ export function createHall(seed: number, stage: Stage): Hall {
     umpire: !place.warmUp && stage === "tournament",
     winner: null,
     retired: false,
+    then: null,
     called: [],
   }));
 
@@ -558,6 +606,7 @@ export function createHall(seed: number, stage: Stage): Hall {
       pressing: null,
       patience: 0,
       prize: null,
+      cup: false,
       giving: 0,
       tube: false,
       team: null,
@@ -874,7 +923,7 @@ export function createHall(seed: number, stage: Stage): Hall {
     c.server = side;
     c.state = "dead";
     c.timer = 1.6;
-    cheers.push({ court: c, t: 0, share: moments.nailBiter === c ? 0.75 : 0.3 });
+    cheers.push({ court: c, t: 0, share: moments.nailBiter === c || stage === "finals" ? 0.75 : 0.3 });
     if (winsMatch(c.score, side)) c.winner = side;
   }
 
@@ -995,7 +1044,10 @@ export function createHall(seed: number, stage: Stage): Hall {
       if (p.hurt) Object.assign(w, { hurt: true, sad: true, speed: 13 });
       return w;
     });
-    for (const side of [0, 1] as const) {
+    const { then } = c;
+    c.then = null;
+    if (then) then(off.filter((_, k) => c.players[k]!.side === winner), off.filter((_, k) => c.players[k]!.side !== winner));
+    else for (const side of [0, 1] as const) {
       const who = off.filter((_, k) => c.players[k]!.side === side);
       if (who.length === 0) continue;
       if (fixture?.bye && fixture.alone && side === 1) fixture.alone(who[0]!);
@@ -1305,15 +1357,18 @@ export function createHall(seed: number, stage: Stage): Hall {
   }
 
   /** A close finish on a court: those further back beside it come down and fill the front rows, the stairs too. */
-  function crowdToFront(c: Court): void {
+  function crowdToFront(c: Court, rows = FRONT_ROWS): void {
     const face = c.col === 0 ? 0 : 2;
     const [top, bottom] = [c.cellY - 5, c.cellY + CELL_H + 5];
     const beside = (y: number) => y >= top && y <= bottom;
     const free: { depth: number; y: number }[] = [
-      ...spareSeats.filter((s) => s.face === face && s.row < FRONT_ROWS && beside(s.y)),
-      ...stairsBeside(top, bottom).flatMap((stair) => Array.from({ length: FRONT_ROWS }, (_, row) => ({ depth: (row + 0.5) * STAND_ROW, y: stairHeight(stair) }))),
-    ].sort((a, b) => a.depth - b.depth);
-    const behind = crowd.filter((p) => p.state === "in" && p.face === face && p.row >= FRONT_ROWS && beside(p.y) && !inEntrance(p.x, p.y)).sort((a, b) => a.row - b.row);
+      ...spareSeats.filter((s) => s.face === face && s.row < rows && beside(s.y)),
+      ...stairsBeside(top, bottom).flatMap((stair) => Array.from({ length: rows }, (_, row) => ({ depth: (row + 0.5) * STAND_ROW, y: stairHeight(stair) }))),
+    ]
+      // Not where someone has come down to already.
+      .filter((place) => ![...onTheMove].some((p) => p.state === "front" && p.face === face && samePlace(p.way.at(-1) ?? p.at!, [standX(face, place.depth), place.y])))
+      .sort((a, b) => a.depth - b.depth);
+    const behind = crowd.filter((p) => p.state === "in" && p.face === face && p.row >= rows && beside(p.y) && !inEntrance(p.x, p.y)).sort((a, b) => a.row - b.row);
     free.slice(0, behind.length).forEach((place, k) => {
       const p = behind[k]!;
       const stairs = stairHeight(p.stair);
@@ -1326,9 +1381,9 @@ export function createHall(seed: number, stage: Stage): Hall {
   }
 
   /** And back to their own seats. */
-  function crowdBack(): void {
+  function crowdBack(face?: Face): void {
     for (const p of onTheMove) {
-      if (p.state !== "front" || p.returning) continue;
+      if (p.state !== "front" || p.returning || (face !== undefined && p.face !== face)) continue;
       const stairs = stairHeight(p.stair);
       p.returning = true;
       p.up = 0;
@@ -1561,6 +1616,14 @@ export function createHall(seed: number, stage: Stage): Hall {
     }
   }
 
+  function startAt(c: Court, teams: readonly [Team, Team], score: Readonly<Score>): void {
+    const players = [0, 1, 0, 1].map((side, k) => ({ ...newPlayer(k, teams[side]!.shirt, random.next() * 6, 0, 0), team: teams[side]! }));
+    startMatch(c, players, [...score]);
+    c.umpire = true;
+    for (const p of players) [p.x, p.y] = [c.x + p.toX, c.y + p.toY];
+    c.timer = random.between(0.4, 1.5);
+  }
+
   openStage[stage]({
     random,
     courts,
@@ -1592,6 +1655,36 @@ export function createHall(seed: number, stage: Stage): Hall {
       for (const w of walkers) if (w.kind === "presenter") w.giving = 0.8;
     },
     applaud,
+    goTogether,
+    startAt,
+    callTo: (c, home, away) => {
+      for (const w of [...home, ...away]) standUp(w);
+      send(c, [home[0]!, away[0]!, home[1]!, away[1]!]);
+      c.knockUp = random.between(4, 6);
+      announce(c);
+    },
+    say: (text, seconds) => {
+      notice.text = text;
+      notice.left = seconds;
+    },
+    caption: (text) => {
+      caption = text;
+    },
+    crowdToFront,
+    crowdBack,
+    offerSkip: (run) => {
+      skip = () => {
+        skip = null;
+        run();
+      };
+    },
+    podium,
+    won: (result) => {
+      podium = result;
+    },
+    finish: () => {
+      finished = true;
+    },
     expect: (players) => {
       expected = players;
     },
@@ -1642,6 +1735,18 @@ export function createHall(seed: number, stage: Stage): Hall {
     get nailBiter() {
       return moments.nailBiter;
     },
+    get caption() {
+      return caption;
+    },
+    get skip() {
+      return skip;
+    },
+    get podium() {
+      return podium;
+    },
+    get over() {
+      return finished;
+    },
     get lastWave() {
       return lastWave;
     },
@@ -1678,7 +1783,7 @@ export function signsOf(hall: Hall): Signs {
   return {
     clock: clockText(hall.clock),
     scoreboard: hall.sign ?? (shown ? `COURT ${shown.n}  ${shown.score.map((n) => String(n).padStart(2, "0")).join("-")}` : "NEXT MATCH SOON"),
-    counts: hall.stage === "awards" ? "ALL GAMES PLAYED" : countingIn ? `${hall.registered} OF ${hall.expected} IN` : `${live.length} LIVE ${waiting} WAITING`,
+    counts: hall.caption ?? (hall.stage === "awards" ? "ALL GAMES PLAYED" : countingIn ? `${hall.registered} OF ${hall.expected} IN` : `${live.length} LIVE ${waiting} WAITING`),
   };
 }
 

@@ -35,6 +35,8 @@ export interface PersonLook {
   box?: boolean;
   /** Holding a prize out in front: a cup, or a medal for second and third. */
   prize?: Place | null;
+  /** The cup, and not a medal. */
+  cup?: boolean;
   /** Both arms out, handing something over. */
   giving?: boolean;
   /** Arms flung out: fed up, or (an umpire) making a call. */
@@ -132,7 +134,7 @@ export function drawPerson(c: CanvasRenderingContext2D, colours: Palette, atX: n
   if (look.prize) {
     const metal = look.prize === 1 ? colours.accent : look.prize === 2 ? colours.knockout : colours.bronze;
     for (let v = -1; v <= 1; v++) dot(3, v, metal);
-    if (look.prize === 1) {
+    if (look.cup) {
       dot(4, -1, metal);
       dot(4, 0, metal);
       dot(4, 1, metal);
