@@ -74,7 +74,7 @@ export const BOARD = { x: COLUMNS[1] + CELL_W - 62, y: 8, w: 62, h: 22, lines: 6
 
 /** Five people to a bench. */
 const BENCH_SEATS = 5;
-const SEAT_GAP = 7;
+export const SEAT_GAP = 7;
 
 export interface BenchPlace {
   /** The bench itself. */

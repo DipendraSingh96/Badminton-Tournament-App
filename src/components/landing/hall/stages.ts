@@ -27,8 +27,8 @@ const THEN_MEETS: readonly number[] = [2, 4, 0, 5, 1, 7, 3, 6];
 /** Seconds they crowd round the desk before the first of them is dealt with, and between one and the next. */
 const CROWDING = 5.5;
 const ONE_BY_ONE = 0.4;
-/** Of those who come together, a few take their time. */
-const SLOW = 5;
+/** Of those who come together, a few pairs (or players) take their time. */
+const SLOW = 3;
 /** Nobody else comes in while the first matches are sorted out. */
 const NO_MORE_FOR = 300;
 /** Where partners find each other: on the open floor past the desk. */
@@ -81,7 +81,7 @@ function draw(kit: Kit): { teams: Team[]; fixtures: Fixture[]; tardy: Set<Team> 
 /** Too late for the first match: in they run, register, and find their partner, who comes to meet them. */
 function reunite(kit: Kit, team: Team, lone: Walker, x: number): void {
   const { random } = kit;
-  kit.rest(lone);
+  kit.rest([lone]);
   kit.after(random.between(1, 4), () => {
     const mate = kit.addPlayer([DOOR[0], random.between(ENTRANCE.top + 8, ENTRANCE.bottom - 8)], { shirt: team.shirt, team, speed: 68, mark: "!" });
     const celebrate = () => {
@@ -97,8 +97,8 @@ function reunite(kit: Kit, team: Team, lone: Walker, x: number): void {
           w.mark = null;
           w.hopping = false;
           w.speed = 38;
-          kit.sit(w, court);
         }
+        kit.sit([mate, lone], court);
       });
     };
     const meet = () => {
@@ -139,31 +139,44 @@ function registration(kit: Kit): void {
   kit.book(fixtures);
 
   const players: Walker[] = [];
-  const comeIn = (team: Team, look: Partial<Walker>) =>
-    players.push(
-      kit.addPlayer([DOOR[0] - random.between(0, 14), random.between(ENTRANCE.top + 4, ENTRANCE.bottom - 4)], {
-        team,
-        shirt: team.shirt,
-        pressing: random.between(DESK.x - 4, DESK.x + DESK.w + 8),
-        ...look,
-      }),
-    );
+  /** One of a team, or both side by side. */
+  const comeIn = (team: Team, people: number, wait: number, speed: number) => {
+    const y = random.between(ENTRANCE.top + 4, ENTRANCE.bottom - 9);
+    const pressing = random.between(DESK.x - 4, DESK.x + DESK.w + 3);
+    for (let k = 0; k < people; k++) {
+      players.push(kit.addPlayer([DOOR[0] - random.between(0, 4), y + k * 5], { team, shirt: team.shirt, wait: wait + k * 0.1, speed, pressing: pressing + k * 5 }));
+    }
+  };
   // In no order; but those who take their time come last.
-  const together = teams.flatMap((team) => (team.missing || tardy.has(team) ? [team] : [team, team]));
+  const together = [...teams];
   shuffle(together, random);
   together.forEach((team, k) => {
     const slow = k >= together.length - SLOW;
-    comeIn(team, { wait: slow ? random.between(0, 4) : k * 0.1 + random.between(0, 0.9), speed: slow ? random.between(15, 18) : random.between(36, 50) });
+    comeIn(team, team.missing || tardy.has(team) ? 1 : 2, slow ? random.between(0, 4) : k * 0.15 + random.between(0, 0.9), slow ? random.between(15, 18) : random.between(36, 50));
   });
-  for (const team of tardy) comeIn(team, { wait: random.between(9, 16), speed: random.between(60, 72) });
+  for (const team of tardy) comeIn(team, 1, random.between(9, 16), random.between(60, 72));
 
   const atDesk = (w: Walker) => w.pressing !== null && w.wait <= 0 && w.y < COUNTER_Y + 9 && w.x > DESK.x - 6;
+  /** The one of a pair who is next, as their partner has just been dealt with and is waiting for them. */
+  let next: { w: Walker; partner: Walker } | null = null;
   const serveNext = () => {
+    if (next) {
+      const { w, partner } = next;
+      next = null;
+      kit.register(w, () => kit.sit([partner, w], kit.courtOf(w)));
+      kit.after(ONE_BY_ONE, serveNext);
+      return;
+    }
     const left = players.filter((w) => w.pressing !== null);
     if (left.length === 0) return;
-    // Whoever has got nearest the desk.
-    const near = left.filter(atDesk).sort((a, b) => a.y - b.y)[0];
-    if (near) kit.register(near);
+    // Whoever has got nearest the desk; and with them their partner, who has stayed close.
+    const partnerOf = (w: Walker) => left.find((o) => o !== w && o.team === w.team && o.wait <= 0);
+    const near = left.filter((w) => atDesk(w) && (!partnerOf(w) || atDesk(partnerOf(w)!))).sort((a, b) => a.y - b.y)[0];
+    if (near) {
+      const partner = partnerOf(near);
+      if (partner) next = { w: partner, partner: near };
+      kit.register(near, partner ? () => undefined : undefined);
+    }
     kit.after(ONE_BY_ONE, serveNext);
   };
   const open = () => {

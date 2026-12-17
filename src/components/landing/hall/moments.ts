@@ -13,16 +13,24 @@ const INJURY = { first: 62, every: [105, 135] } as const;
 /** Most people who get up to watch a close finish, and how many stay on the benches. */
 const ONLOOKERS = 8;
 const STAY_SEATED = 4;
-/** Round a court, off its lines and clear of the umpire and the scoreboard. */
-const ROUND_A_COURT: readonly Point[] = [
-  [-6, 12],
-  [COURT_LENGTH + 5, 12],
-  [-6, 30],
-  [COURT_LENGTH + 5, 30],
-  [12, -4],
-  [COURT_LENGTH - 12, -4],
-  [28, -4],
-  [COURT_LENGTH - 28, -4],
+/** Round a court, off its lines and clear of the umpire and the scoreboard: places for two, next to each other. */
+const ROUND_A_COURT: readonly (readonly [Point, Point])[] = [
+  [
+    [-6, 12],
+    [-6, 30],
+  ],
+  [
+    [COURT_LENGTH + 5, 12],
+    [COURT_LENGTH + 5, 30],
+  ],
+  [
+    [14, -4],
+    [26, -4],
+  ],
+  [
+    [COURT_LENGTH - 26, -4],
+    [COURT_LENGTH - 14, -4],
+  ],
 ];
 
 /** What the moments need of the hall. */
@@ -33,7 +41,9 @@ export interface Floor {
   seats: readonly Seat[];
   go: (w: Walker, to: Point, then: (w: Walker) => void) => void;
   leaveHall: (w: Walker) => void;
-  seatPlayer: (w: Walker, court?: Court) => void;
+  /** The same for people who stay together. */
+  goTogether: (who: readonly Walker[], to: readonly Point[], then: (w: Walker) => void) => void;
+  seatPlayers: (who: readonly Walker[], court?: Court) => void;
   standUp: (w: Walker) => void;
   /** Back to play, the point played again. */
   resume: (c: Court) => void;
@@ -83,6 +93,9 @@ export function createMoments(floor: Floor): Moments {
   let injuries = 0;
   /** A shot is on its way to the wrong court. */
   let straying = false;
+
+  /** A last call is due, and only wants a match to be called: the others leave it room for a while. */
+  const lastCallNext = () => toLastCall <= 0 && toLastCall > -35;
 
   /** In the middle of a match, with nothing else the matter. */
   const inPlay = (c: Court) => c !== nailBiter && c.winner === null && c.knockUp === 0 && (c.state === "serve" || c.state === "flight" || c.state === "dead");
@@ -182,11 +195,7 @@ export function createMoments(floor: Floor): Moments {
     const others = c.called.filter((_, k) => k % 2 === 0);
     // Instead of the court they make for a bench some way off.
     const benchBy = random.pick(courts.filter((o) => Math.abs(o.row - c.row) > 1 && !o.warmUp));
-    for (const w of missing) {
-      w.path = [];
-      w.wait = 0;
-      floor.seatPlayer(w, benchBy);
-    }
+    floor.seatPlayers(missing, benchBy);
     yield* until(() => others.every((w) => w.arrived) && missing.every((w) => w.sitting), 40);
     const chat = function* (done: () => boolean, most: number): Script {
       for (let left = most; left > 0 && !done(); ) {
@@ -211,17 +220,19 @@ export function createMoments(floor: Floor): Moments {
     runner.dir = seat?.dir === 0 ? 2 : 0;
     runner.giving = 1.2;
     yield* pause(0.8);
-    const stands = missing.length > 1 ? [-0.4, 0.4] : [0];
-    missing.forEach((w, k) => {
+    for (const w of missing) {
       if (w.seat) floor.standUp(w);
       w.mark = "!";
       w.speed = 76;
-      const side = NET_X + 22 + (missing.length > 1 ? k * 12 : 0);
-      go(w, [c.x + side, c.y + COURT_MIDDLE + stands[k]! * 20], (arrived) => {
+    }
+    floor.goTogether(
+      missing,
+      missing.map((_, k): Point => [c.x + NET_X + 22 + k * 12, c.y + COURT_MIDDLE + (missing.length > 1 ? k * 16 - 8 : 0)]),
+      (arrived) => {
         arrived.arrived = true;
         arrived.mark = null;
-      });
-    });
+      },
+    );
     runner.mark = null;
     runner.speed = 34;
     // Back by the lane in front of the bench.
@@ -291,17 +302,35 @@ export function createMoments(floor: Floor): Moments {
 
   function* closeFinish(c: Court): Script {
     const free = floor.seats.flatMap(({ who }) => (who?.sitting && !who.resting && !who.team?.missing && !floor.isBooked(who) && !courts.some((o) => o.called.includes(who)) ? [who] : []));
-    const nearest = free.sort((a, b) => Math.hypot(a.x - c.x - NET_X, a.y - c.y) - Math.hypot(b.x - c.x - NET_X, b.y - c.y)).slice(0, Math.max(0, Math.min(ONLOOKERS, free.length - STAY_SEATED)));
-    const watching: Walker[] = [];
-    nearest.forEach((w, k) => {
-      const [x, y] = ROUND_A_COURT[k]!;
-      floor.standUp(w);
-      w.speed = 46;
-      go(w, [c.x + x, c.y + y], (arrived) => {
-        arrived.dir = x < 0 ? 0 : x > COURT_LENGTH ? 2 : 1;
-        watching.push(arrived);
-      });
+    // Pairs get up together, or not at all.
+    const units = free.flatMap((w, k) => {
+      if (!w.team) return [[w]];
+      const partner = free.slice(0, k).find((o) => o.team === w.team);
+      return partner ? [[partner, w]] : [];
     });
+    const far = ([w]: Walker[]) => Math.hypot(w!.x - c.x - NET_X, w!.y - c.y);
+    const groups: Walker[][] = [];
+    const spots = ROUND_A_COURT.map((pair) => [...pair]);
+    const watching: Walker[] = [];
+    for (const unit of units.sort((a, b) => far(a) - far(b))) {
+      if (groups.flat().length + unit.length > Math.min(ONLOOKERS, free.length - STAY_SEATED)) continue;
+      const side = spots.find((left) => left.length >= unit.length);
+      if (!side) continue;
+      const places = side.splice(0, unit.length);
+      groups.push(unit);
+      unit.forEach((w) => {
+        floor.standUp(w);
+        w.speed = 46;
+      });
+      floor.goTogether(
+        unit,
+        places.map(([x, y]): Point => [c.x + x, c.y + y]),
+        (w) => {
+          w.dir = w.x < c.x ? 0 : w.x > c.x + COURT_LENGTH ? 2 : 1;
+          watching.push(w);
+        },
+      );
+    }
     const { players } = c;
     let points = c.score[0] + c.score[1];
     let jumping = 0;
@@ -317,12 +346,9 @@ export function createMoments(floor: Floor): Moments {
     }
     for (const w of watching) Object.assign(w, { hopping: true, mark: "!" });
     yield* pause(2.4);
-    for (const w of nearest) {
-      w.hopping = false;
-      w.mark = null;
-      w.speed = 32;
-      w.path = [];
-      floor.seatPlayer(w, c);
+    for (const unit of groups) {
+      for (const w of unit) Object.assign(w, { hopping: false, mark: null, speed: 32 });
+      floor.seatPlayers(unit, c);
     }
     nailBiter = null;
   }
@@ -346,7 +372,7 @@ export function createMoments(floor: Floor): Moments {
 
       if (turn) {
         if (turn.next(dt).done) turn = null;
-      } else if (toInjury <= 0 && !straying) {
+      } else if (toInjury <= 0 && !straying && !lastCallNext()) {
         const able = courts.filter((c) => isLive(c) && inPlay(c) && c.state === "dead");
         if (able.length === 0) return;
         toInjury = random.between(...INJURY.every);
@@ -355,7 +381,7 @@ export function createMoments(floor: Floor): Moments {
       }
     },
     astray(c) {
-      if (turn || straying || toStray > 0 || !isLive(c) || c === nailBiter) return null;
+      if (turn || straying || toStray > 0 || lastCallNext() || !isLive(c) || c === nailBiter) return null;
       const beside = courts.filter((o) => o.col === c.col && Math.abs(o.row - c.row) === 1 && o.players.length > 0 && inPlay(o));
       if (beside.length === 0) return null;
       toStray = random.between(...STRAY.every);

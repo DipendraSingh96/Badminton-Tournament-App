@@ -16,6 +16,7 @@ import {
   INNER_LANES,
   NET_X,
   OUTER_LANES,
+  SEAT_GAP,
   STAND_SEATS,
   TOP_AISLE,
   TOP_WALL,
@@ -60,6 +61,9 @@ const BACK_OF_STAND = 170;
 const STAND_PACE: readonly [number, number] = [28, 42];
 /** Round the desk: how close people stand to one another. */
 const ELBOW_ROOM = 5;
+/** Partners walk this far apart, and wait for each other for this many seconds at most. */
+const STEP_APART = 6;
+const LET_CATCH_UP = 3;
 /** No more arrivals once this many players are about (those on court aside). */
 const MAX_WAITING_PLAYERS = 22;
 /** Saturday: registration at half past eight, play in full swing at twelve minutes past ten, awards at five. */
@@ -111,10 +115,11 @@ interface Junction {
   lanes: readonly number[];
 }
 
-function junctionOf(p: Point): Junction {
+/** `middle` is the height a pair's way on to a court, or off it, is chosen by: the same for both of them. */
+function junctionOf(p: Point, middle = p[1]): Junction {
   const court = courtAt(p);
   if (court) {
-    const above = p[1] < court.cellY + CELL_H / 2;
+    const above = middle < court.cellY + CELL_H / 2;
     return { y: CROSS_AISLES[court.row + (above ? 0 : 1)]!, lanes: [OUTER_LANES[court.col], INNER_LANES[court.col]] };
   }
   const bench = BENCHES.find((b) => b.seatX === p[0] && b.seatsY.includes(p[1]));
@@ -124,19 +129,12 @@ function junctionOf(p: Point): Junction {
 
 const lengthOf = (points: readonly Point[]): number => points.slice(1).reduce((sum, p, i) => sum + Math.abs(p[0] - points[i]![0]) + Math.abs(p[1] - points[i]![1]), 0);
 
-/**
- * The shortest way from one place to another along the aisles: out to the
- * nearest one, round by the lanes beside the courts, and straight in. The only
- * courts it enters are the ones it starts and ends on, and it goes round the
- * benches.
- */
-export function route(from: Point, to: Point): Point[] {
-  const a = junctionOf(from);
-  const b = junctionOf(to);
+/** Every way from one place to another: out to the nearest aisle, round by the lanes beside the courts, and straight in. */
+function waysBetween(from: Point, to: Point, a: Junction, b: Junction): Point[][] {
   const ways: Point[][] = [];
   const out: Point = [from[0], a.y];
   const back: Point[] = [[to[0], b.y], to];
-  if (a.lanes.length === 0 && b.lanes.length === 0) return [out, ...back];
+  if (a.lanes.length === 0 && b.lanes.length === 0) return [[out, ...back]];
   if (a.lanes.length === 0) for (const lane of b.lanes) ways.push([out, [lane, a.y], [lane, b.y], ...back]);
   else if (b.lanes.length === 0) for (const lane of a.lanes) ways.push([out, [lane, a.y], [lane, b.y], ...back]);
   else {
@@ -147,7 +145,33 @@ export function route(from: Point, to: Point): Point[] {
       }
     }
   }
-  return ways.reduce((best, way) => (lengthOf([from, ...way]) < lengthOf([from, ...best]) ? way : best));
+  return ways;
+}
+
+const shortest = (from: Point, ways: readonly Point[][]): Point[] => ways.reduce((best, way) => (lengthOf([from, ...way]) < lengthOf([from, ...best]) ? way : best));
+
+/**
+ * The shortest way from one place to another along the aisles. The only courts
+ * it enters are the ones it starts and ends on, and it goes round the benches.
+ */
+export const route = (from: Point, to: Point): Point[] => shortest(from, waysBetween(from, to, junctionOf(from), junctionOf(to)));
+
+/** The same for people going together: by the same aisles and lanes, where they start and end side by side. */
+export function routesTogether(from: readonly Point[], to: readonly Point[]): Point[][] {
+  /** Their junctions, if they share the lanes; null when they start (or end) apart. */
+  const shared = (points: readonly Point[]): Junction[] | null => {
+    const courts = new Set(points.map((p) => courtAt(p)?.n));
+    const middle = courts.size === 1 && !courts.has(undefined) ? points.reduce((sum, p) => sum + p[1], 0) / points.length : undefined;
+    const all = points.map((p) => junctionOf(p, middle));
+    return all.every((j) => j.lanes.join() === all[0]!.lanes.join()) ? all : null;
+  };
+  const a = shared(from);
+  const b = shared(to);
+  if (!a || !b) return from.map((p, k) => route(p, to[k]!));
+  const ways = from.map((p, k) => waysBetween(p, to[k]!, a[k]!, b[k]!));
+  const total = (way: number) => from.reduce((sum, p, k) => sum + lengthOf([p, ...ways[k]![way]!]), 0);
+  const best = ways[0]!.reduce((least, _, way) => (total(way) < total(least) ? way : least), 0);
+  return ways.map((own) => own[best]!);
 }
 
 /** Someone on their feet: a player off court, a referee doing the rounds, a volunteer with shuttles, a presenter at the awards. */
@@ -384,15 +408,17 @@ export interface Kit {
   stroll: (w: Walker, path: readonly Point[], then: (w: Walker) => void) => void;
   /** Deals with someone at the desk, then sends them to a bench: by the court they are booked on, if they are; or does something else with them. */
   register: (w: Walker, then?: (w: Walker) => void) => void;
+  /** The court someone's first match is on, if it has one. */
+  courtOf: (w: Walker) => Court | undefined;
   /** The matches the day opens with, in the order they are called. */
   book: (fixtures: readonly Fixture[]) => void;
   /** Walks someone by the aisles. */
   walk: (w: Walker, to: Point, then: (w: Walker) => void) => void;
   standUp: (w: Walker) => void;
-  /** To a bench: any, or one near a court. */
-  sit: (w: Walker, court?: Court) => void;
+  /** To a bench, together: any, or one near a court. */
+  sit: (who: readonly Walker[], court?: Court) => void;
   /** Off court: to the desk, then a bench. */
-  rest: (w: Walker) => void;
+  rest: (who: readonly Walker[]) => void;
   goHome: (w: Walker) => void;
   /** How many players are expected today, for the counter. */
   expect: (players: number) => void;
@@ -531,6 +557,28 @@ export function createHall(seed: number, stage: Stage): Hall {
 
   const go = (w: Walker, to: Point, then: (w: Walker) => void) => stroll(w, route([w.x, w.y], to), then);
 
+  /** Sends people off together, by the same way, a step apart: whoever is ahead lets the other catch up. */
+  function goTogether(who: readonly Walker[], to: readonly Point[], then: (w: Walker) => void): void {
+    const ways = routesTogether(who.map((w): Point => [w.x, w.y]), to);
+    const pace = Math.min(...who.map((w) => w.speed));
+    const far = ways.map((way, k) => lengthOf([[who[k]!.x, who[k]!.y], ...way]));
+    const ahead = far.indexOf(Math.min(...far));
+    const gap = who.length > 1 ? Math.max(...far) - far[ahead]! - STEP_APART : 0;
+    who.forEach((w, k) => {
+      w.speed = pace;
+      w.wait = k === ahead ? clamp(gap / pace, 0, LET_CATCH_UP) : Math.max(0, -gap / pace);
+      stroll(w, ways[k]!, then);
+    });
+  }
+
+  /** Does something once, when the last of them has got there. */
+  function whenAll(who: readonly Walker[], run: () => void): () => void {
+    let left = who.length;
+    return () => {
+      if (--left === 0) run();
+    };
+  }
+
   const after = (seconds: number, run: () => void) => {
     timers.push({ left: seconds, run });
   };
@@ -585,32 +633,59 @@ export function createHall(seed: number, stage: Stage): Hall {
     return random.pick(able.filter((k) => worn[k] === least));
   }
 
-  /** Sends someone to a bench: any, or the nearest free to the court they are booked on. */
-  function seatPlayer(w: Walker, court?: Court): void {
+  /** A seat for the first of a pair: one with room beside it. */
+  const withRoom = (free: readonly Seat[]): readonly Seat[] => {
+    const roomy = free.filter((s) => free.some((o) => o.x === s.x && Math.abs(o.y - s.y) <= SEAT_GAP && o !== s));
+    return roomy.length > 0 ? roomy : free;
+  };
+
+  /** Finds people seats: any, or the nearest free to a court. A pair sits side by side, and keeps a place for a partner on their way. False when the benches are full. */
+  function findSeats(who: readonly Walker[], court?: Court): boolean {
     const from = (s: Seat) => Math.abs(s.x - court!.x - NET_X) + Math.abs(s.y - court!.y - COURT_MIDDLE);
-    const partner = partnerSeat(w);
-    const seat = takeSeat(seats, w, partner ? nextTo(partner) : court ? (free) => free.reduce((best, s) => (from(s) < from(best) ? s : best)) : random.pick);
-    if (!seat) {
-      go(w, DOOR, leaveHall);
+    const anywhere = (free: readonly Seat[]) => (court ? free.reduce((best, s) => (from(s) < from(best) ? s : best)) : random.pick(free));
+    for (const w of who) {
+      // Kept for them already.
+      if (w.seat) continue;
+      const partner = partnerSeat(w);
+      if (!takeSeat(seats, w, partner ? nextTo(partner) : w.team ? (free) => anywhere(withRoom(free)) : anywhere)) return false;
+    }
+    const [w] = who;
+    const coming = w?.team && who.length === 1 ? walkers.find((o) => o !== w && o.team === w.team && !o.seat && !o.gone) : undefined;
+    if (coming) takeSeat(seats, coming, nextTo(w!.seat!));
+    return true;
+  }
+
+  /** Sends people to a bench, together. */
+  function seatPlayers(who: readonly Walker[], court?: Court): void {
+    if (!findSeats(who, court)) {
+      for (const w of who) standUp(w);
+      goTogether(who, who.map(() => DOOR), leaveHall);
       return;
     }
-    go(w, [seat.x, seat.y], (there) => {
-      there.sitting = true;
-      there.since = time;
-      there.dir = seat.dir;
-      if (!there.resting) return;
+    const seated = whenAll(who, () => {
+      if (!who[0]!.resting) return;
       // A breather, then home.
       after(random.between(6, 12), () => {
-        seat.who = null;
-        there.seat = null;
-        there.sitting = false;
-        go(there, DOOR, leaveHall);
+        who.forEach(standUp);
+        goTogether(who, who.map(() => DOOR), leaveHall);
       });
+    });
+    goTogether(who, who.map((w): Point => [w.seat!.x, w.seat!.y]), (w) => {
+      w.sitting = true;
+      w.since = time;
+      w.dir = w.seat!.dir;
+      seated();
     });
   }
 
   const addPlayer = (at: Point, look: Partial<Walker> = {}) => addWalker({ kind: "player", shirt: look.shirt ?? newColour(), x: at[0], y: at[1], ...look });
   const atCounter = (): Point => [random.between(DESK.x + 4, DESK.x + DESK.w - 4), COUNTER_Y];
+  /** Places at the counter next to each other. */
+  function sideBySide(who: readonly Walker[]): Point[] {
+    const x = random.between(DESK.x + 4, DESK.x + DESK.w - 10);
+    return who.map((_, k) => [x + k * 6, COUNTER_Y]);
+  }
+  const courtOf = (w: Walker) => fixtures.find((f) => f.teams.includes(w.team!))?.court ?? undefined;
 
   function register(w: Walker, then?: (w: Walker) => void): void {
     w.dir = 3;
@@ -621,7 +696,7 @@ export function createHall(seed: number, stage: Stage): Hall {
     w.then = (done) => {
       done.speed = 38;
       if (then) then(done);
-      else seatPlayer(done, fixtures.find((f) => f.teams.includes(done.team!))?.court ?? undefined);
+      else seatPlayers([done], courtOf(done));
     };
   }
 
@@ -629,14 +704,22 @@ export function createHall(seed: number, stage: Stage): Hall {
   function newArrival(): void {
     const shirt = newColour();
     const team: Team | null = random.next() < PAIRS ? { shirt, missing: null } : null;
-    for (let k = 0; k < (team ? 2 : 1); k++) {
-      const w = addPlayer([DOOR[0] - k * 9, random.between(ENTRANCE.top + 4, ENTRANCE.bottom - 4)], { shirt, team });
-      stroll(w, [atCounter()], (there) => {
-        there.wait = random.between(0.5, 1.5);
-        there.dir = 3;
-        there.then = (done) => register(done);
-      });
-    }
+    const y = random.between(ENTRANCE.top + 4, ENTRANCE.bottom - 9);
+    const who = Array.from({ length: team ? 2 : 1 }, (_, k) => addPlayer([DOOR[0] - k * 3, y + k * 5], { shirt, team }));
+    const to = sideBySide(who);
+    const dealtWith = whenAll(who, () => seatPlayers(who));
+    const there = whenAll(who, () => {
+      for (const w of who) {
+        w.wait = 0.9;
+        w.then = (done) => register(done, dealtWith);
+      }
+    });
+    who.forEach((w, k) =>
+      stroll(w, [to[k]!], (arrived) => {
+        arrived.dir = 3;
+        there();
+      }),
+    );
   }
 
   function roam(w: Walker): void {
@@ -857,22 +940,30 @@ export function createHall(seed: number, stage: Stage): Hall {
   }
 
   /** To the desk with the score, then to a bench. */
-  function rest(w: Walker): void {
-    go(w, atCounter(), (there) => {
-      there.wait = random.between(0.8, 1.6);
-      there.dir = 3;
-      there.then = (done) => seatPlayer(done);
+  function rest(who: readonly Walker[]): void {
+    const there = whenAll(who, () => {
+      for (const w of who) w.wait = 1.2;
+      who[0]!.then = () => seatPlayers(who);
+    });
+    goTogether(who, sideBySide(who), (w) => {
+      w.dir = 3;
+      there();
     });
   }
 
   /** The score goes to the desk, and the court is free for the next. Nobody is out after one of the day's first matches. */
   function leaveCourt(c: Court, winner: Side): void {
     const { fixture } = c;
-    for (const p of c.players) {
+    const off = c.players.map((p) => {
       const w = addPlayer([p.x, p.y], { shirt: p.shirt, registered: true, resting: !fixture && p.side !== winner, team: p.team });
       if (p.hurt) Object.assign(w, { hurt: true, sad: true, speed: 13 });
-      if (fixture?.bye && fixture.alone && p.side === 1) fixture.alone(w);
-      else rest(w);
+      return w;
+    });
+    for (const side of [0, 1] as const) {
+      const who = off.filter((_, k) => c.players[k]!.side === side);
+      if (who.length === 0) continue;
+      if (fixture?.bye && fixture.alone && side === 1) fixture.alone(who[0]!);
+      else rest(who);
     }
     c.fixture = null;
     c.retired = false;
@@ -887,14 +978,21 @@ export function createHall(seed: number, stage: Stage): Hall {
   function send(c: Court, players: readonly Walker[], doubles = players.length === 4, stances: readonly Stance[] = players.map((_, k) => stanceOf(k))): void {
     c.state = "arriving";
     c.called = [...players];
-    players.forEach((w, k) => {
+    const at = players.map((_, k): Point => {
       const [x, y] = basePosition(doubles, stances[k]!);
-      w.arrived = false;
-      w.wait = k * 0.4;
-      go(w, [c.x + x, c.y + y], (there) => {
-        there.arrived = true;
-      });
+      return [c.x + x, c.y + y];
     });
+    for (const side of [0, 1] as const) {
+      const own = players.flatMap((w, k) => (stances[k]!.side === side ? [k] : []));
+      for (const k of own) players[k]!.arrived = false;
+      goTogether(
+        own.map((k) => players[k]!),
+        own.map((k) => at[k]!),
+        (there) => {
+          there.arrived = true;
+        },
+      );
+    }
   }
 
   /** Gets someone up from their bench. */
@@ -1232,7 +1330,15 @@ export function createHall(seed: number, stage: Stage): Hall {
         // Those still on their way round are quicker to try again.
         w.patience = Math.abs(dx) > 14 ? random.between(0.1, 0.4) : random.between(0.4, 1.8);
         w.dir = random.next() < 0.75 ? 3 : random.pick([0, 2] as const);
-        if (random.next() < 0.3) w.pressing = random.between(DESK.x - 4, DESK.x + DESK.w + 8);
+        // A gap somewhere else along the desk, perhaps: and their partner, if they have one there, makes for it too.
+        if (random.next() < 0.3) {
+          w.pressing = random.between(DESK.x - 4, DESK.x + DESK.w + 3);
+          const partner = w.team && huddle.find((o) => o !== w && o.team === w.team && o.wait <= 0);
+          if (partner) {
+            partner.pressing = w.pressing + ELBOW_ROOM;
+            partner.patience = Math.min(partner.patience, 0.2);
+          }
+        }
       }
     }
   }
@@ -1306,7 +1412,8 @@ export function createHall(seed: number, stage: Stage): Hall {
     seats,
     go,
     leaveHall,
-    seatPlayer,
+    goTogether,
+    seatPlayers,
     standUp,
     resume,
     addVolunteer: (look) => addWalker({ kind: "volunteer", x: DESK.x + DESK.w / 2, y: COUNTER_Y, shirt: "knockout", speed: 62, ...look }),
@@ -1345,9 +1452,7 @@ export function createHall(seed: number, stage: Stage): Hall {
       const team: Team | null = left >= 2 && random.next() < PAIRS ? { shirt, missing: null } : null;
       for (let k = 0; k < (team ? 2 : 1); k++, left--) {
         const w = addPlayer(DOOR, { registered: true, sitting: true, shirt, team });
-        const partner = partnerSeat(w);
-        const seat = takeSeat(seats, w, partner ? nextTo(partner) : random.pick);
-        if (seat) [w.x, w.y, w.dir] = [seat.x, seat.y, seat.dir];
+        if (findSeats([w])) [w.x, w.y, w.dir] = [w.seat!.x, w.seat!.y, w.seat!.dir];
         else w.gone = true;
       }
     }
@@ -1359,12 +1464,13 @@ export function createHall(seed: number, stage: Stage): Hall {
     addPlayer,
     stroll,
     register,
+    courtOf,
     book: (matches) => {
       fixtures.push(...matches);
     },
     walk: go,
     standUp,
-    sit: seatPlayer,
+    sit: seatPlayers,
     rest,
     goHome: (w) => go(w, DOOR, leaveHall),
     after,

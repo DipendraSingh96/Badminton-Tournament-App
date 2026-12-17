@@ -362,7 +362,7 @@ describe("registration", () => {
     expect(served! - first!).toBeLessThanOrEqual(6.5);
     expect(atOnce).toBe(1);
     expect(hall.registered).toBe(40);
-    expect(playedAt!).toBeLessThan(40);
+    expect(playedAt!).toBeLessThan(45);
   });
 
   it("is a huddle, not a formation: nobody stands on anyone, and nobody lines up", () => {
@@ -637,6 +637,46 @@ describe("the moments", () => {
     expect(most).toBeGreaterThanOrEqual(5);
     expect(onBoard).toBe(true);
     expect(hall.nailBiter).not.toBe(court);
+  });
+});
+
+describe("partners", () => {
+  /** How far apart the two of a pair are, whenever both are off court or on their way to one, by what they are doing. */
+  const apart = (stage: "registration" | "tournament", minutes: number) => {
+    const hall = createHall(11, stage);
+    const far = { walking: 0, sitting: 0, crowding: 0 };
+    const all = { walking: 0, sitting: 0, crowding: 0 };
+    let fromTwoSides = 0;
+    for (let k = 0; k < minutes * MINUTE; k++) {
+      hall.step(STEP);
+      if (k % 5) continue;
+      const pairs = new Map<Team, Walker[]>();
+      for (const w of hall.walkers) if (w.team && !w.team.missing && (w.pressing === null || w.wait <= 0)) pairs.set(w.team, [...(pairs.get(w.team) ?? []), w]);
+      for (const pair of pairs.values()) {
+        const [a, b] = pair;
+        // Not those a little late, and not the ones watching a close finish.
+        if (!a || !b || a.registered !== b.registered || a.speed > 60 || b.speed > 60) continue;
+        const what = a.sitting && b.sitting ? "sitting" : a.pressing !== null ? "crowding" : "walking";
+        all[what]++;
+        if (Math.hypot(a.x - b.x, a.y - b.y) > (what === "sitting" ? 8 : 30)) far[what]++;
+      }
+      // Both come on to a court from above, or both from below.
+      for (const c of hall.courts) {
+        if (c.state !== "arriving" || c.called.length < 4) continue;
+        for (const side of [0, 1]) {
+          const on = c.called.filter((w, i) => i % 2 === side && courtAt([w.x, w.y])?.n === c.n && !w.arrived);
+          if (on.length === 2 && on[0]!.dir !== on[1]!.dir && on.every((w) => w.dir % 2 === 1)) fromTwoSides++;
+        }
+      }
+    }
+    return { crowding: far.crowding / Math.max(1, all.crowding), walking: far.walking / all.walking, sitting: far.sitting / all.sitting, fromTwoSides };
+  };
+
+  it("keep together on the benches and on their way, and come on to a court from the same side", LONG, () => {
+    for (const [stage, minutes] of [["registration", 6], ["tournament", 15]] as const) {
+      const { walking, sitting, crowding, fromTwoSides } = apart(stage, minutes);
+      expect({ stage, walking: walking < 0.02, sitting: sitting < 0.02, crowding: crowding < 0.2, fromTwoSides }).toEqual({ stage, walking: true, sitting: true, crowding: true, fromTwoSides: 0 });
+    }
   });
 });
 
