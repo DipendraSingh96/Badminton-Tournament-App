@@ -45,13 +45,14 @@ const WARM_UP_TEMPO = 0.6;
 const WARM_UP_LEAST = 10;
 /**
  * A wave runs down the left stand and back up the right, at this many pixels
- * a second. Only a few people in each row are up at once, and the rows further
- * back a touch later, so it is a thin line that travels, not a block.
+ * a second. Only a few people in each row are up at once, so it is a thin line
+ * that travels, not a block: straight across the stand, give or take the few
+ * pixels by which people are early or late.
  */
 const WAVE_SPEED = 170;
 const WAVE_REACH = 4.5;
 const WAVE_UP = 0.08;
-const WAVE_LAG = 0.3;
+const WAVE_RAGGED = 3;
 /** People come into the stands and leave them this far back, and this fast. */
 const BACK_OF_STAND = 170;
 const STAND_PACE: readonly [number, number] = [28, 42];
@@ -1103,7 +1104,7 @@ export function createHall(seed: number, stage: Stage): Hall {
   for (const seat of STAND_SEATS) {
     if (random.next() >= 0.72) continue;
     // When the wave gets to them, as how far it has run: down the left, then up the right.
-    const turn = (seat.face === 0 ? seat.y - TOP_WALL : BOTTOM_WALL - TOP_WALL + BOTTOM_WALL - seat.y) + seat.depth * WAVE_LAG;
+    const turn = (seat.face === 0 ? seat.y - TOP_WALL : BOTTOM_WALL - TOP_WALL + BOTTOM_WALL - seat.y) + random.between(-WAVE_RAGGED, WAVE_RAGGED);
     crowd.push({ ...seat, shirt: random.pick(CROWD_SHIRTS), phase: random.next() * 6, up: 0, state: "out", away: 0, speed: random.between(...STAND_PACE), turn });
   }
   const round = [...crowd].sort((a, b) => a.turn - b.turn);
