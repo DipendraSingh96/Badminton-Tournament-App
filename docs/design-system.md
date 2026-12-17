@@ -164,6 +164,8 @@ The timeline is frosted glass over the venue, so the two read as one space: hall
 | Caption | Barlow | 400–500 | 13px | Legends and hints |
 | Chip | Barlow | 700 | 12px | Letter-spacing .04em |
 
+The landing page is the one exception: all its text is in Jersey 20, a lightly retro pixel face that goes with its animated hall. It is loaded in `src/app/page.tsx` for that page only, and has a single weight, so size and colour set the order of importance there.
+
 - All numerals use `tabular-nums`.
 - Set up with `next/font/google`:
 

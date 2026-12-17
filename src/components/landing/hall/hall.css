@@ -62,8 +62,8 @@
 }
 
 .hall-stages .hall-button {
-  padding: 10px 14px;
-  font-size: 14px;
+  padding: 8px 14px;
+  font-size: 18px;
 }
 
 /* Round, beside the three. */
@@ -84,7 +84,7 @@
   border-radius: 8px;
   background: var(--card);
   color: var(--foreground);
-  font: 500 15px/1 var(--font-body);
+  font: 400 18px/1 var(--font-body);
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -99,7 +99,6 @@
 .hall-stages .hall-button[aria-pressed="true"] {
   border-color: var(--foreground);
   background: var(--secondary);
-  font-weight: 600;
 }
 
 .hall-button:focus-visible {
@@ -139,8 +138,8 @@
     gap: 5px;
   }
   .hall-stages .hall-button:not(.hall-pause) {
-    padding: 11px 7px;
-    font-size: 13px;
+    padding: 10px 6px;
+    font-size: 15px;
   }
 }
 
@@ -149,8 +148,8 @@
     gap: 4px;
   }
   .hall-stages .hall-button:not(.hall-pause) {
-    padding: 11px 5px;
-    font-size: 12px;
+    padding: 10px 5px;
+    font-size: 14px;
   }
 }
 
