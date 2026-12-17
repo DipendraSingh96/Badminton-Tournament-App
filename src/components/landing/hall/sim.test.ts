@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { BENCHES, BOTTOM_WALL, CELL_H, CELL_W, COUNTER_Y, COURT_LENGTH, COURT_MIDDLE, COURT_PLACES, COURT_WIDTH, DESK, DOOR, INNER_LANES, MATCH_COURTS, MIDDLE_X, NET_X, STAND_SEATS, TOP_AISLE, TOP_WALL, courtAt, inEntrance, standAt, type CourtPlace, type Point } from "./layout";
 import { createHall, createSeats, isLive, route, signsOf, takeSeat, winsMatch, type Court, type Fixture, type Hall, type Team, type Walker } from "./sim";
-import { spotOf } from "./sprites";
+import { TEAM_COLOURS, toldApart } from "./palette";
+import { spotOf, type Outfit } from "./sprites";
 
 const STEP = 1 / 30;
 const MINUTE = 60 / STEP;
@@ -318,10 +319,10 @@ describe("the hall", () => {
     expect(seen(a)).toBe(seen(b));
   });
 
-  it("puts the clock, each live court's score in turn, and the counts on its signs", () => {
+  it("puts the clock, each live court's score in turn, and the counts on its signs", LONG, () => {
     const hall = createHall(11, "tournament");
     const said = new Set<string>();
-    for (let k = 0; k < MINUTE; k++) {
+    for (let k = 0; k < 4 * MINUTE; k++) {
       hall.step(STEP);
       said.add(signsOf(hall).scoreboard.slice(0, 7));
     }
@@ -407,7 +408,7 @@ describe("registration", () => {
     const reunited = new Map<Team, number>();
     const gaveUp = new Set<Team>();
     const problems = new Set<string>();
-    const shirts = new Map<Team, string>();
+    const shirts = new Map<Team, Outfit>();
     let farFromNet = 0;
     let said = 0;
     for (let k = 0; k < 9 * MINUTE; k++) {
@@ -438,7 +439,7 @@ describe("registration", () => {
           if (p.team && shirts.has(p.team) && shirts.get(p.team) !== p.shirt) problems.add("another shirt");
           if (p.team) shirts.set(p.team, p.shirt);
         }
-        if (home.shirt === away.shirt) problems.add("both teams in the same shirts");
+        if (!toldApart(Number(home.shirt), Number(away.shirt))) problems.add("both teams in much the same shirts");
       });
       for (const w of hall.walkers) {
         if (w.mark === "!!" && w.team && !reunited.has(w.team)) {
@@ -458,6 +459,8 @@ describe("registration", () => {
     expect(Math.min(...waits.values())).toBeGreaterThan(12);
     expect(fedUp.size).toBe(11);
     expect([farFromNet, said > 0]).toEqual([0, true]);
+    // A colour of its own for every team.
+    expect(new Set(shirts.values()).size).toBe(TEAM_COLOURS);
     expect(reunited.size).toBe(5);
     expect(gaveUp.size).toBe(3);
     // They have gone home.
@@ -481,6 +484,35 @@ describe("registration", () => {
 });
 
 describe("mid-tournament", () => {
+  it("keeps pairs together, in the same colour, against a colour that isn't much like it", LONG, () => {
+    const hall = createHall(11, "tournament");
+    const problems = new Set<string>();
+    let doubles = 0;
+    let singles = 0;
+    let alike = 0;
+    const seen = new Set<unknown>();
+    for (let k = 0; k < 20 * MINUTE; k++) {
+      hall.step(STEP);
+      for (const c of hall.courts) {
+        if (c.players.length === 0 || seen.has(c.players)) continue;
+        seen.add(c.players);
+        const [home, away] = [0, 1].map((side) => c.players.filter((p) => p.side === side)) as [typeof c.players, typeof c.players];
+        if (c.players.length === 4) doubles++;
+        else singles++;
+        for (const pair of [home, away]) {
+          if (new Set(pair.map((p) => p.shirt)).size !== 1) problems.add("partners in different colours");
+          if (pair.length === 2 && (!pair[0]!.team || pair[0]!.team !== pair[1]!.team)) problems.add("not a pair");
+          if (pair.length === 1 && pair[0]!.team) problems.add("half a pair");
+        }
+        if (!toldApart(Number(home[0]!.shirt), Number(away[0]!.shirt))) alike++;
+      }
+    }
+    expect([...problems]).toEqual([]);
+    expect(doubles).toBeGreaterThan(5);
+    expect(singles).toBeGreaterThan(5);
+    expect(alike).toBeLessThanOrEqual(1);
+  });
+
   it("has a match on every match court from the first moment", () => {
     const hall = createHall(11, "tournament");
     expect(hall.courts.every((c) => c.players.length >= 2)).toBe(true);

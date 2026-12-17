@@ -8,7 +8,7 @@ import { isLive, otherSide, type Court, type Flight, type Player, type Seat, typ
 
 /** Seconds before the first of each, then between one and the next. */
 const STRAY = { first: 9, every: [26, 34] } as const;
-const LAST_CALL = { first: 40, every: [50, 70] } as const;
+const LAST_CALL = { first: 15, every: [50, 70] } as const;
 const INJURY = { first: 62, every: [105, 135] } as const;
 /** Most people who get up to watch a close finish, and how many stay on the benches. */
 const ONLOOKERS = 8;

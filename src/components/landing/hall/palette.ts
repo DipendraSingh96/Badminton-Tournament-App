@@ -1,5 +1,16 @@
-// The hall's colours, read once from the app's dark tokens. Nothing here is a
-// colour of its own: shades without a token are worked out from the tokens.
+// The hall's colours, read once from the app's dark tokens. Shades without a
+// token are worked out from the tokens. Only the players' shirts have colours
+// of their own: a soft one for each pair, so that partners can be told.
+
+/** Pastels for the players: this many hues, each in a lighter and a deeper tone. */
+const HUES = 12;
+export const TEAM_COLOURS = HUES * 2;
+
+/** Can two of the players' colours be told apart across a net? Not the same hue, nor the one next to it. */
+export function toldApart(a: number, b: number): boolean {
+  const steps = Math.abs((a % HUES) - (b % HUES));
+  return Math.min(steps, HUES - steps) >= 2;
+}
 
 export interface Palette {
   background: string;
@@ -35,6 +46,8 @@ export interface Palette {
   glowEnd: string;
   personShadow: string;
   shuttleShadow: string;
+  /** The players' shirts. */
+  teams: readonly string[];
 }
 
 type Rgb = readonly [number, number, number];
@@ -55,6 +68,16 @@ export function parseColour(value: string): Rgb {
 const solid = ([r, g, b]: Rgb) => `rgb(${r}, ${g}, ${b})`;
 const fade = ([r, g, b]: Rgb, alpha: number) => `rgba(${r}, ${g}, ${b}, ${alpha})`;
 const mix = (from: Rgb, to: Rgb, share: number): Rgb => [0, 1, 2].map((i) => Math.round(from[i]! + (to[i]! - from[i]!) * share)) as unknown as Rgb;
+
+/** A hue (in degrees), how strong and how light, as red, green and blue. */
+function fromHue(hue: number, strength: number, light: number): Rgb {
+  const reach = strength * Math.min(light, 1 - light);
+  const part = (n: number) => {
+    const k = (n + hue / 30) % 12;
+    return Math.round(255 * (light - reach * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+  };
+  return [part(0), part(8), part(4)];
+}
 
 /** The palette from a way to read a CSS variable. */
 export function paletteFrom(read: (variable: string) => string): Palette {
@@ -95,6 +118,7 @@ export function paletteFrom(read: (variable: string) => string): Palette {
     glowEnd: fade(foreground, 0),
     personShadow: fade(black, 0.35),
     shuttleShadow: fade(black, 0.5),
+    teams: Array.from({ length: TEAM_COLOURS }, (_, k) => solid(k < HUES ? fromHue((k * 360) / HUES, 0.62, 0.82) : fromHue((k * 360) / HUES, 0.42, 0.67))),
   };
 }
 

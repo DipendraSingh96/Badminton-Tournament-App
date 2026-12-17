@@ -5,6 +5,10 @@ import type { Palette } from "./palette";
 /** A shirt's colour, by its place in the palette. */
 export type Shirt = "foreground" | "green" | "knockout" | "muted" | "inset";
 
+/** What someone wears: a shirt by name, or one of the players' colours by number. */
+export type Outfit = Shirt | number;
+const outfitColour = (colours: Palette, outfit: Outfit): string => (typeof outfit === "number" ? colours.teams[outfit]! : colours[outfit]);
+
 /** Which way someone faces: 0 right, 1 down, 2 left, 3 up. */
 export type Direction = 0 | 1 | 2 | 3;
 
@@ -75,10 +79,10 @@ const RACKET_TRAILING: readonly [Offset, Offset, Offset] = [[-1, 2], [-2, 2], [-
 const RACKET_READY: readonly [Offset, Offset, Offset] = [[1, 3], [2, 3], [3, 4]];
 
 /** Someone from above: shoulders, head, and what they carry. Offsets are forward and to their right. */
-export function drawPerson(c: CanvasRenderingContext2D, colours: Palette, atX: number, atY: number, dir: Direction, shirtName: Shirt, look: PersonLook = {}): void {
+export function drawPerson(c: CanvasRenderingContext2D, colours: Palette, atX: number, atY: number, dir: Direction, outfit: Outfit, look: PersonLook = {}): void {
   const x = Math.round(atX);
   const y = Math.round(atY);
-  const shirt = colours[shirtName];
+  const shirt = outfitColour(colours, outfit);
   const dot = (u: number, v: number, colour: string) => {
     const at: Offset = dir === 0 ? [x + u, y + v] : dir === 1 ? [x - v, y + u] : dir === 2 ? [x - u, y - v] : [x + v, y - u];
     pixel(c, at[0], at[1], colour);

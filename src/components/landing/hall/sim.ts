@@ -25,8 +25,9 @@ import {
   type Point,
 } from "./layout";
 import { createMoments } from "./moments";
+import { TEAM_COLOURS, toldApart } from "./palette";
 import { openStage, type Stage } from "./stages";
-import { alongRow, type Direction, type Mark, type Place, type Shirt, type Spectator } from "./sprites";
+import { alongRow, type Direction, type Mark, type Outfit, type Place, type Shirt, type Spectator } from "./sprites";
 
 // The tournament going on in the landing page's hall. It is a picture that
 // moves, not the app's tournament engine: nothing here is read by a plan. All
@@ -63,11 +64,13 @@ const ELBOW_ROOM = 5;
 const MAX_WAITING_PLAYERS = 22;
 /** Saturday: registration at half past eight, play in full swing at twelve minutes past ten, awards at five. */
 const OPENING_MINUTE: Readonly<Record<Stage, number>> = { registration: 8 * 60 + 30, tournament: 10 * 60 + 12, awards: 17 * 60 };
-/** Mid-tournament opens with one match at twenty all. */
+/** Mid-tournament opens with one match at twenty all, and one nearly over, so that others are soon called. */
+const NEARLY_OVER: { court: number; score: Readonly<Score> } = { court: 2, score: [18, 9] };
 const CLOSE_MATCH: { court: number; score: Readonly<Score> } = { court: 5, score: [20, 20] };
 /** Seconds each court stays on the scoreboard. */
 const SCOREBOARD_TURN = 3;
-const SHIRTS: readonly Shirt[] = ["foreground", "green", "knockout"];
+/** How many of those who come to play come as a pair, for doubles; the rest play singles. */
+const PAIRS = 0.4;
 const CROWD_SHIRTS: readonly Shirt[] = ["foreground", "green", "knockout", "muted", "inset"];
 
 export type Side = 0 | 1;
@@ -152,7 +155,7 @@ export interface Walker {
   kind: "player" | "referee" | "volunteer" | "presenter";
   x: number;
   y: number;
-  shirt: Shirt;
+  shirt: Outfit;
   speed: number;
   /** How far through their stride. */
   step: number;
@@ -181,7 +184,7 @@ export interface Walker {
   /** Seconds of handing something over left. */
   giving: number;
   tube: boolean;
-  /** Who they play with, at registration. */
+  /** The pair they are one of; null for someone who plays singles. */
   team: Team | null;
   mark: Mark | null;
   /** Let down: head hanging. */
@@ -195,9 +198,9 @@ export interface Walker {
   gone: boolean;
 }
 
-/** Two players entered together, on the day. */
+/** Two players entered together. They wear the same colour, sit together and stay together. */
 export interface Team {
-  shirt: Shirt;
+  shirt: Outfit;
   /** One of them isn't here: they are late, or never come. Null once both are. */
   missing: "late" | "never" | null;
 }
@@ -254,7 +257,7 @@ const SHOTS: Readonly<Record<Shot, readonly [number, number]>> = {
 export interface Player {
   x: number;
   y: number;
-  shirt: Shirt;
+  shirt: Outfit;
   side: Side;
   /** Doubles: the front or the second player of a pair. */
   slot: 0 | 1;
@@ -345,6 +348,8 @@ const SHORT_HANDED: readonly Stance[] = [
 
 /** Is a match under way on a court (not a warm-up, a knock-up or a wait)? */
 export const isLive = (c: Court): boolean => !c.warmUp && c.players.length > 0 && c.knockUp === 0 && c.state !== "waiting" && c.state !== "bye";
+
+const unlike = (a: Outfit, b: Outfit): boolean => typeof a !== "number" || typeof b !== "number" || toldApart(a, b);
 
 /** Where a player stands between shots, from the court's corner. */
 function basePosition(doubles: boolean, p: Stance): Point {
@@ -562,10 +567,29 @@ export function createHall(seed: number, stage: Stage): Hall {
     w.gone = true;
   };
 
+  /** Where the other one of a pair is sitting, or on their way to. */
+  const partnerSeat = (w: Walker): Seat | null => (w.team ? (walkers.find((o) => o !== w && o.team === w.team && o.seat)?.seat ?? null) : null);
+  const nextTo =
+    (seat: Seat) =>
+    (free: readonly Seat[]): Seat => {
+      const far = (s: Seat) => Math.abs(s.x - seat.x) * 3 + Math.abs(s.y - seat.y);
+      return free.reduce((best, s) => (far(s) < far(best) ? s : best));
+    };
+
+  /** A colour for a pair or a singles player: one that the fewest of those here are wearing, and not like one they are about to play. */
+  function newColour(against: Outfit | null = null): number {
+    const worn = Array<number>(TEAM_COLOURS).fill(0);
+    for (const { shirt } of [...walkers, ...courts.flatMap((c) => c.players)]) if (typeof shirt === "number") worn[shirt]!++;
+    const able = worn.flatMap((_, k) => (typeof against !== "number" || toldApart(k, against) ? [k] : []));
+    const least = Math.min(...able.map((k) => worn[k]!));
+    return random.pick(able.filter((k) => worn[k] === least));
+  }
+
   /** Sends someone to a bench: any, or the nearest free to the court they are booked on. */
   function seatPlayer(w: Walker, court?: Court): void {
     const from = (s: Seat) => Math.abs(s.x - court!.x - NET_X) + Math.abs(s.y - court!.y - COURT_MIDDLE);
-    const seat = takeSeat(seats, w, court ? (free) => free.reduce((best, s) => (from(s) < from(best) ? s : best)) : random.pick);
+    const partner = partnerSeat(w);
+    const seat = takeSeat(seats, w, partner ? nextTo(partner) : court ? (free) => free.reduce((best, s) => (from(s) < from(best) ? s : best)) : random.pick);
     if (!seat) {
       go(w, DOOR, leaveHall);
       return;
@@ -585,7 +609,7 @@ export function createHall(seed: number, stage: Stage): Hall {
     });
   }
 
-  const addPlayer = (at: Point, look: Partial<Walker> = {}) => addWalker({ kind: "player", shirt: random.pick(SHIRTS), x: at[0], y: at[1], ...look });
+  const addPlayer = (at: Point, look: Partial<Walker> = {}) => addWalker({ kind: "player", shirt: look.shirt ?? newColour(), x: at[0], y: at[1], ...look });
   const atCounter = (): Point => [random.between(DESK.x + 4, DESK.x + DESK.w - 4), COUNTER_Y];
 
   function register(w: Walker, then?: (w: Walker) => void): void {
@@ -601,13 +625,18 @@ export function createHall(seed: number, stage: Stage): Hall {
     };
   }
 
+  /** Someone to play singles, or a pair, one a step behind the other. */
   function newArrival(): void {
-    const w = addPlayer([DOOR[0], random.between(ENTRANCE.top + 4, ENTRANCE.bottom - 4)]);
-    stroll(w, [atCounter()], (there) => {
-      there.wait = random.between(0.5, 1.5);
-      there.dir = 3;
-      there.then = (done) => register(done);
-    });
+    const shirt = newColour();
+    const team: Team | null = random.next() < PAIRS ? { shirt, missing: null } : null;
+    for (let k = 0; k < (team ? 2 : 1); k++) {
+      const w = addPlayer([DOOR[0] - k * 9, random.between(ENTRANCE.top + 4, ENTRANCE.bottom - 4)], { shirt, team });
+      stroll(w, [atCounter()], (there) => {
+        there.wait = random.between(0.5, 1.5);
+        there.dir = 3;
+        there.then = (done) => register(done);
+      });
+    }
   }
 
   function roam(w: Walker): void {
@@ -909,13 +938,23 @@ export function createHall(seed: number, stage: Stage): Hall {
     }
   }
 
-  /** Calls whoever has waited longest on the benches to a court, two or four together; false when there aren't two. */
+  /** Calls whoever has waited longest on the benches to a court: two singles players, or two pairs; false when there aren't two of either. */
   function callFromBenches(c: Court): boolean {
     const booked = new Set(fixtures.flatMap((f) => f.teams));
     const seated = seats.flatMap((s) => (s.who?.sitting && !s.who.resting && !courts.some((m) => m.called.includes(s.who!)) && !(s.who.team && booked.has(s.who.team)) ? [s.who] : [])).sort((a, b) => a.since - b.since);
-    const four = random.next() < 0.35 && seated.length >= 4;
-    if (seated.length < 2) return false;
-    const called = seated.slice(0, four ? 4 : 2);
+    // A pair has waited since the second of them sat down.
+    const pairs = seated.flatMap((w, k) => {
+      const first = w.team ? seated.slice(0, k).find((o) => o.team === w.team) : undefined;
+      return first ? [[first, w]] : [];
+    });
+    const singles = seated.filter((w) => !w.team).map((w) => [w]);
+    const kinds = [singles, pairs].filter((units) => units.length >= 2).sort((a, b) => a[0]!.at(-1)!.since - b[0]!.at(-1)!.since);
+    const units = kinds[0];
+    if (!units) return false;
+    const home = units[0]!;
+    // Against the next in turn whose colour isn't much like theirs.
+    const away = units.slice(1).find((unit) => unlike(unit[0]!.shirt, home[0]!.shirt)) ?? units[1]!;
+    const called = home.flatMap((w, k) => [w, away[k]!]);
     called.forEach(standUp);
     send(c, called);
     return true;
@@ -1285,9 +1324,10 @@ export function createHall(seed: number, stage: Stage): Hall {
   function fillCourts(): void {
     for (const c of courts) {
       const steps = Array.from({ length: random.next() < 0.35 ? 4 : 2 }, () => random.next() * 6);
-      const home = random.pick(SHIRTS);
-      const away = random.pick(SHIRTS.filter((shirt) => shirt !== home));
-      const players = steps.map((stride, i) => newPlayer(i, i % 2 ? away : home, stride, 0, 0));
+      const home = newColour();
+      const shirts = [home, newColour(home)] as const;
+      const teams = shirts.map((shirt): Team | null => (steps.length === 4 ? { shirt, missing: null } : null));
+      const players = steps.map((stride, i) => ({ ...newPlayer(i, shirts[i % 2]!, stride, 0, 0), team: teams[i % 2]! }));
       startMatch(c, players, c.warmUp ? [0, 0] : [random.whole(3, 19), random.whole(3, 19)]);
       if (c.warmUp) c.warmedUp = random.between(4, 9);
       for (const p of players) {
@@ -1296,16 +1336,20 @@ export function createHall(seed: number, stage: Stage): Hall {
       }
       c.timer = random.between(0.2, 2.5);
     }
-    // One of them is as close as can be.
-    courts[CLOSE_MATCH.court - 1]!.score = [...CLOSE_MATCH.score];
+    for (const { court, score } of [CLOSE_MATCH, NEARLY_OVER]) courts[court - 1]!.score = [...score];
   }
 
   function fillSeats(people: number): void {
-    for (let k = 0; k < people; k++) {
-      const w = addPlayer(DOOR, { registered: true, sitting: true });
-      const seat = takeSeat(seats, w, random.pick);
-      if (seat) [w.x, w.y, w.dir] = [seat.x, seat.y, seat.dir];
-      else w.gone = true;
+    for (let left = people; left > 0; ) {
+      const shirt = newColour();
+      const team: Team | null = left >= 2 && random.next() < PAIRS ? { shirt, missing: null } : null;
+      for (let k = 0; k < (team ? 2 : 1); k++, left--) {
+        const w = addPlayer(DOOR, { registered: true, sitting: true, shirt, team });
+        const partner = partnerSeat(w);
+        const seat = takeSeat(seats, w, partner ? nextTo(partner) : random.pick);
+        if (seat) [w.x, w.y, w.dir] = [seat.x, seat.y, seat.dir];
+        else w.gone = true;
+      }
     }
   }
 
@@ -1401,7 +1445,7 @@ function stanceOf(index: number): Stance {
   return { side: index % 2 === 0 ? 0 : 1, slot: index < 2 ? 0 : 1 };
 }
 
-function newPlayer(index: number, shirt: Shirt, step: number, x: number, y: number): Player {
+function newPlayer(index: number, shirt: Outfit, step: number, x: number, y: number): Player {
   return { ...stanceOf(index), x, y, shirt, step, toX: 0, toY: 0, dir: 0, moving: false, swing: 0, swinging: 0, fedUp: false, puzzled: false, gesturing: false, team: null, mark: null, sad: false, hopping: false, hurt: false, pace: 1, looking: null };
 }
 

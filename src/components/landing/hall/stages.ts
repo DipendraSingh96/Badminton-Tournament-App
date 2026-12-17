@@ -1,6 +1,6 @@
 import { AWARDS, COUNTER_Y, DESK, DOOR, ENTRANCE } from "./layout";
 import type { Fixture, Kit, Team, Walker } from "./sim";
-import type { Shirt } from "./sprites";
+import { TEAM_COLOURS, toldApart } from "./palette";
 
 // The three parts of a tournament the landing page can show, each as how the
 // hall opens and what happens in it by itself. Once play is under way the hall
@@ -31,14 +31,20 @@ const ONE_BY_ONE = 0.4;
 const SLOW = 5;
 /** Nobody else comes in while the first matches are sorted out. */
 const NO_MORE_FOR = 300;
-const SHIRTS: readonly Shirt[] = ["foreground", "green", "knockout"];
 /** Where partners find each other: on the open floor past the desk. */
 const MEETING = { x: DESK.x + DESK.w + 14, y: 37, gap: 20 } as const;
+
+function shuffle<T>(list: T[], random: Kit["random"]): void {
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = random.whole(0, i);
+    [list[i], list[j]] = [list[j]!, list[i]!];
+  }
+}
 
 /** The teams and the day's first two rounds. */
 function draw(kit: Kit): { teams: Team[]; fixtures: Fixture[]; tardy: Set<Team> } {
   const { random } = kit;
-  const team = (missing: Team["missing"] = null): Team => ({ shirt: "muted", missing });
+  const team = (missing: Team["missing"] = null): Team => ({ shirt: 0, missing });
   const court = (n: number | undefined) => kit.courts.find((c) => c.n === n) ?? null;
   const tardy = new Set<Team>();
   const played = Array.from({ length: PLAYED }, (_, k): Fixture => {
@@ -62,12 +68,12 @@ function draw(kit: Kit): { teams: Team[]; fixtures: Fixture[]; tardy: Set<Team> 
   ).sort((a, b) => Number(b.bye) - Number(a.bye));
   const fixtures = [...byes, ...played, ...second];
   const teams = [...new Set(fixtures.flatMap((f) => f.teams))];
-  // A shirt for each team, not the same as anyone they play.
-  const given = new Set<Team>();
-  for (const t of teams) {
-    const against = fixtures.filter((f) => f.teams.includes(t)).flatMap((f) => f.teams.filter((o) => given.has(o)).map((o) => o.shirt));
-    t.shirt = random.pick(SHIRTS.filter((shirt) => !against.includes(shirt)));
-    given.add(t);
+  // A colour for each team, dealt again until nobody plays a team in much the same one.
+  const colours = Array.from({ length: TEAM_COLOURS }, (_, k) => k);
+  for (let deal = 0; deal < 500; deal++) {
+    shuffle(colours, random);
+    teams.forEach((t, k) => (t.shirt = colours[k % TEAM_COLOURS]!));
+    if (fixtures.every(({ teams: [a, b] }) => toldApart(Number(a.shirt), Number(b.shirt)))) break;
   }
   return { teams, fixtures, tardy };
 }
@@ -144,10 +150,7 @@ function registration(kit: Kit): void {
     );
   // In no order; but those who take their time come last.
   const together = teams.flatMap((team) => (team.missing || tardy.has(team) ? [team] : [team, team]));
-  for (let i = together.length - 1; i > 0; i--) {
-    const j = random.whole(0, i);
-    [together[i], together[j]] = [together[j]!, together[i]!];
-  }
+  shuffle(together, random);
   together.forEach((team, k) => {
     const slow = k >= together.length - SLOW;
     comeIn(team, { wait: slow ? random.between(0, 4) : k * 0.1 + random.between(0, 0.9), speed: slow ? random.between(15, 18) : random.between(36, 50) });
