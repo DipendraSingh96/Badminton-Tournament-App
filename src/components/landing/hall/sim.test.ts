@@ -561,6 +561,26 @@ describe("the moments", () => {
     expect(changed).toBe(0);
   });
 
+  it("have a shuttle knocked back from a warm-up court, where nobody is angry", LONG, () => {
+    const hall = createHall(11, "tournament");
+    const warmUps = hall.courts.filter((c) => c.warmUp);
+    let angry = 0;
+    let disturbed = 0;
+    let longest = 0;
+    let stopped = 0;
+    for (let k = 0; k < 15 * MINUTE; k++) {
+      hall.step(STEP);
+      if (warmUps.some((c) => c.players.some((p) => p.mark !== null || p.fedUp))) angry++;
+      const now = warmUps.some((c) => c.state === "stopped");
+      if (now && stopped === 0) disturbed++;
+      stopped = now ? stopped + STEP : 0;
+      longest = Math.max(longest, stopped);
+    }
+    expect(disturbed).toBeGreaterThan(1);
+    expect(angry).toBe(0);
+    expect(longest).toBeLessThan(9);
+  });
+
   it("gather people round a court at twenty all, until it is over", LONG, () => {
     const hall = createHall(11, "tournament");
     while (!hall.nailBiter && hall.time < 120) hall.step(STEP);

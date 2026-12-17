@@ -94,6 +94,34 @@ export function createMoments(floor: Floor): Moments {
 
   /* a shuttle on the wrong court */
 
+  /** On to a warm-up court: nobody minds. Whoever is nearest goes over and knocks it back. */
+  function* knockedBack(c: Court, f: Flight, other: Court): Script {
+    const down = other.y > c.y;
+    const { hitter } = f;
+    stop(c);
+    stop(other);
+    other.flight = null;
+    for (const p of c.players) p.looking = down ? 1 : 3;
+    const [x, y] = [f.toX, f.toY - (other.y - c.y)];
+    const far = (p: Player) => Math.hypot(p.x - other.x - x, p.y - other.y - y);
+    const helper = other.players.reduce((a, b) => (far(a) < far(b) ? a : b));
+    Object.assign(helper, { toX: x, toY: y - 2, pace: 0.8 });
+    yield* pause(0.3);
+    yield* until(() => there(other, helper), 6);
+    helper.looking = down ? 3 : 1;
+    yield* pause(0.5);
+    helper.swinging = 0.25;
+    const back: Flight = { ...f, fromX: f.toX, fromY: f.toY, toX: hitter.x - c.x, toY: hitter.y - c.y, t: 0, duration: 1.2, shot: "lift", stray: null };
+    c.flight = back;
+    while (back.t < back.duration) back.t += yield;
+    c.flight = null;
+    floor.resume(other);
+    // Thank you.
+    hitter.gesturing = true;
+    yield* pause(0.7);
+    floor.resume(c);
+  }
+
   function* strayShuttle(c: Court, f: Flight, other: Court): Script {
     const down = other.y > c.y;
     const [towards, back] = down ? ([1, 3] as const) : ([3, 1] as const);
@@ -328,7 +356,8 @@ export function createMoments(floor: Floor): Moments {
     },
     landed(c, flight) {
       straying = false;
-      turn = strayShuttle(c, flight, flight.stray!);
+      const other = flight.stray!;
+      turn = other.warmUp && inPlay(other) ? knockedBack(c, flight, other) : strayShuttle(c, flight, other);
       turn.next();
     },
     called(c) {
