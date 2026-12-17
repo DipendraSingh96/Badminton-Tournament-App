@@ -25,7 +25,7 @@ import {
   type Point,
 } from "./layout";
 import { openStage, type Stage } from "./stages";
-import { alongRow, type Direction, type Place, type Shirt, type Spectator } from "./sprites";
+import { alongRow, type Direction, type Mark, type Place, type Shirt, type Spectator } from "./sprites";
 
 // The tournament going on in the landing page's hall. It is a picture that
 // moves, not the app's tournament engine: nothing here is read by a plan. All
@@ -178,7 +178,32 @@ export interface Walker {
   /** Seconds of handing something over left. */
   giving: number;
   tube: boolean;
+  /** Who they play with, at registration. */
+  team: Team | null;
+  mark: Mark | null;
+  /** Let down: head hanging. */
+  sad: boolean;
+  /** Jumping up and down. */
+  hopping: boolean;
   gone: boolean;
+}
+
+/** Two players entered together, on the day. */
+export interface Team {
+  shirt: Shirt;
+  /** One of them isn't here: they are late, or never come. Null once both are. */
+  missing: "late" | "never" | null;
+}
+
+/** A match the day opens with. A team that may be a player short is the second of the two. */
+export interface Fixture {
+  teams: readonly [Team, Team];
+  /** The court it is on; null for whichever is free. */
+  court: Court | null;
+  /** The other team will get a bye: courts are kept for these before the rest. */
+  bye: boolean;
+  /** What the one on their own does after the bye. */
+  alone: ((w: Walker) => void) | null;
 }
 
 /* ---------- benches ---------- */
@@ -240,6 +265,9 @@ export interface Player {
   /** Their partner hasn't come, and they don't know why; and making a case to the other side of the net. */
   puzzled: boolean;
   gesturing: boolean;
+  team: Team | null;
+  mark: Mark | null;
+  sad: boolean;
 }
 
 /** The shuttle in flight, from the court's corner. */
@@ -272,11 +300,8 @@ export interface Court extends CourtPlace {
   rally: number;
   /** A warm-up court: how long its players have been at it, in seconds. */
   warmedUp: number;
-  /** A match court that hasn't had a match today: its first players come straight from the benches. */
-  fresh: boolean;
-  /** Who plays that first match, as they register, and how many of them are coming. */
-  booked: Walker[];
-  due: number;
+  /** Which of the day's first matches is on it, or on its way there. */
+  fixture: Fixture | null;
   /** Seconds of knocking up left before that first match. */
   knockUp: number;
   /** Its umpire is in the chair. */
@@ -335,8 +360,18 @@ export interface Kit {
   addPlayer: (at: Point, look?: Partial<Walker>) => Walker;
   /** Walks someone straight from point to point, not by the aisles. */
   stroll: (w: Walker, path: readonly Point[], then: (w: Walker) => void) => void;
-  /** Deals with someone at the desk, then sends them to a bench: by the court they are booked on, if they are. */
-  register: (w: Walker, court?: Court) => void;
+  /** Deals with someone at the desk, then sends them to a bench: by the court they are booked on, if they are; or does something else with them. */
+  register: (w: Walker, then?: (w: Walker) => void) => void;
+  /** The matches the day opens with, in the order they are called. */
+  book: (fixtures: readonly Fixture[]) => void;
+  /** Walks someone by the aisles. */
+  walk: (w: Walker, to: Point, then: (w: Walker) => void) => void;
+  standUp: (w: Walker) => void;
+  /** To a bench: any, or one near a court. */
+  sit: (w: Walker, court?: Court) => void;
+  /** Off court: to the desk, then a bench. */
+  rest: (w: Walker) => void;
+  goHome: (w: Walker) => void;
   /** How many players are expected today, for the counter. */
   expect: (players: number) => void;
   /** The audience: how much of it is here now, then how many seats in a hundred fill (or empty, below zero) each second until it is this full. */
@@ -369,6 +404,8 @@ export interface Hall {
   /** How many have registered, of how many expected (null when nobody is counting). */
   readonly registered: number;
   readonly expected: number | null;
+  /** Matches the day opens with that haven't been called yet. */
+  readonly fixtures: readonly Fixture[];
   readonly board: readonly BoardLine[];
   readonly desk: readonly DeskStaff[];
   /** Seconds since the start. */
@@ -391,6 +428,7 @@ export function createHall(seed: number, stage: Stage): Hall {
   const walkers: Walker[] = [];
   const seats = createSeats();
   const cheers: { court: Court; t: number }[] = [];
+  const fixtures: Fixture[] = [];
   const timers: { left: number; run: () => void }[] = [];
   const calling: { court: Court | null; left: number } = { court: null, left: 0 };
   let time = 0;
@@ -420,9 +458,7 @@ export function createHall(seed: number, stage: Stage): Hall {
     flight: null,
     rally: 0,
     warmedUp: 0,
-    fresh: false,
-    booked: [],
-    due: 0,
+    fixture: null,
     knockUp: 0,
     umpire: !place.warmUp && stage === "tournament",
     winner: null,
@@ -450,6 +486,10 @@ export function createHall(seed: number, stage: Stage): Hall {
       prize: null,
       giving: 0,
       tube: false,
+      team: null,
+      mark: null,
+      sad: false,
+      hopping: false,
       gone: false,
       ...who,
     };
@@ -526,7 +566,7 @@ export function createHall(seed: number, stage: Stage): Hall {
   const addPlayer = (at: Point, look: Partial<Walker> = {}) => addWalker({ kind: "player", shirt: random.pick(SHIRTS), x: at[0], y: at[1], ...look });
   const atCounter = (): Point => [random.between(DESK.x + 4, DESK.x + DESK.w - 4), COUNTER_Y];
 
-  function register(w: Walker, court?: Court): void {
+  function register(w: Walker, then?: (w: Walker) => void): void {
     w.dir = 3;
     w.pressing = null;
     w.registered = true;
@@ -534,7 +574,8 @@ export function createHall(seed: number, stage: Stage): Hall {
     w.wait = 0.4;
     w.then = (done) => {
       done.speed = 38;
-      seatPlayer(done, court);
+      if (then) then(done);
+      else seatPlayer(done, fixtures.find((f) => f.teams.includes(done.team!))?.court ?? undefined);
     };
   }
 
@@ -724,16 +765,24 @@ export function createHall(seed: number, stage: Stage): Hall {
     after(2.2, () => leaveCourt(c, winner));
   }
 
-  /** The score goes to the desk, and the court is free for the next. */
+  /** To the desk with the score, then to a bench. */
+  function rest(w: Walker): void {
+    go(w, atCounter(), (there) => {
+      there.wait = random.between(0.8, 1.6);
+      there.dir = 3;
+      there.then = (done) => seatPlayer(done);
+    });
+  }
+
+  /** The score goes to the desk, and the court is free for the next. Nobody is out after one of the day's first matches. */
   function leaveCourt(c: Court, winner: Side): void {
+    const { fixture } = c;
     for (const p of c.players) {
-      const w = addPlayer([p.x, p.y], { shirt: p.shirt, registered: true, resting: p.side !== winner });
-      go(w, atCounter(), (there) => {
-        there.wait = random.between(0.8, 1.6);
-        there.dir = 3;
-        there.then = (done) => seatPlayer(done);
-      });
+      const w = addPlayer([p.x, p.y], { shirt: p.shirt, registered: true, resting: !fixture && p.side !== winner, team: p.team });
+      if (fixture?.bye && fixture.alone && p.side === 1) fixture.alone(w);
+      else rest(w);
     }
+    c.fixture = null;
     c.players = [];
     c.state = "empty";
     c.timer = random.between(1.5, 3.5);
@@ -762,21 +811,44 @@ export function createHall(seed: number, stage: Stage): Hall {
     w.sitting = false;
   }
 
-  /** The day's first match on a court, once everyone who is coming for it has sat down: four players, or a team and the one opponent whose partner hasn't come. */
-  function callOpening(c: Court): boolean {
-    if (c.booked.length < c.due || !c.booked.every((w) => w.sitting)) return false;
-    c.booked.forEach(standUp);
-    if (c.due === 4) {
-      send(c, c.booked);
-      c.knockUp = random.between(4, 6);
-    } else send(c, c.booked, true, SHORT_HANDED);
-    return true;
+  /** Are both its teams on the benches, as many of them as are coming, with nothing to play before it? */
+  function ready(f: Fixture): boolean {
+    return f.teams.every((team) => {
+      if (fixtures.find((other) => other.teams.includes(team)) !== f || (team.missing === "late" && !f.bye)) return false;
+      return walkers.filter((w) => w.team === team && w.sitting).length === (team.missing ? 1 : 2);
+    });
+  }
+
+  /** The next of the day's first matches for a court; undefined when none can start there yet. */
+  function nextFixture(c: Court): Fixture | undefined {
+    if (c.warmUp) {
+      // Once the byes are over, a match with no court free for it warms up meanwhile.
+      return fixtures.some((f) => f.bye || f.court) || courts.some((m) => !m.warmUp && m.state === "empty") ? undefined : fixtures.find(ready);
+    }
+    const own = fixtures.find((f) => f.court === c);
+    if (own) return ready(own) ? own : undefined;
+    const free = courts.filter((m) => !m.warmUp && m.state === "empty" && !fixtures.some((f) => f.court === m)).length;
+    const byes = fixtures.filter((f) => f.bye && !f.court).length;
+    return fixtures.find((f) => !f.court && (f.bye || free > byes) && ready(f));
+  }
+
+  /** Calls one of the day's first matches from the benches: four players, or a team and the one opponent whose partner hasn't come. */
+  function callFixture(c: Court, f: Fixture): void {
+    fixtures.splice(fixtures.indexOf(f), 1);
+    c.fixture = f;
+    const [home, away] = f.teams.map((team) => walkers.filter((w) => w.team === team && w.sitting)) as [Walker[], Walker[]];
+    [...home, ...away].forEach(standUp);
+    if (f.bye) send(c, [...home, ...away], true, SHORT_HANDED);
+    else {
+      send(c, [home[0]!, away[0]!, home[1]!, away[1]!]);
+      if (!c.warmUp) c.knockUp = random.between(4, 6);
+    }
   }
 
   /** Calls whoever has waited longest on the benches to a court, two or four together; false when there aren't two. */
   function callFromBenches(c: Court): boolean {
-    const booked = new Set(courts.flatMap((other) => (other.fresh ? other.booked : [])));
-    const seated = seats.flatMap((s) => (s.who?.sitting && !s.who.resting && !booked.has(s.who) ? [s.who] : [])).sort((a, b) => a.since - b.since);
+    const booked = new Set(fixtures.flatMap((f) => f.teams));
+    const seated = seats.flatMap((s) => (s.who?.sitting && !s.who.resting && !(s.who.team && booked.has(s.who.team)) ? [s.who] : [])).sort((a, b) => a.since - b.since);
     const four = random.next() < 0.35 && seated.length >= 4;
     if (seated.length < 2) return false;
     const called = seated.slice(0, four ? 4 : 2);
@@ -790,7 +862,9 @@ export function createHall(seed: number, stage: Stage): Hall {
     const ready = courts.filter((w) => w.warmUp && w.players.length > 0 && w.warmedUp >= WARM_UP_LEAST);
     if (ready.length === 0) return false;
     const from = ready.reduce((a, b) => (b.warmedUp > a.warmedUp ? b : a));
-    const called = from.players.map((p) => addPlayer([p.x, p.y], { shirt: p.shirt, registered: true }));
+    const called = from.players.map((p) => addPlayer([p.x, p.y], { shirt: p.shirt, registered: true, team: p.team }));
+    c.fixture = from.fixture;
+    from.fixture = null;
     from.players = [];
     from.flight = null;
     from.state = "empty";
@@ -809,14 +883,14 @@ export function createHall(seed: number, stage: Stage): Hall {
 
   /** Finds an empty court its next players; false when there are none yet. */
   function fill(c: Court): boolean {
-    if (c.fresh) {
-      if (!callOpening(c)) return false;
-      c.fresh = false;
-      announce(c);
+    const next = nextFixture(c);
+    if (next) {
+      callFixture(c, next);
+      if (!c.warmUp) announce(c);
       return true;
     }
-    // The day's first matches come before anyone warms up for a later one.
-    if (c.warmUp) return !courts.some((other) => other.fresh) && callFromBenches(c);
+    // The byes, and the matches with a court of their own, come before anyone warms up for a later one.
+    if (c.warmUp) return !fixtures.some((f) => f.bye || f.court) && callFromBenches(c);
     return callMatch(c);
   }
 
@@ -866,6 +940,12 @@ export function createHall(seed: number, stage: Stage): Hall {
       for (const p of c.players) {
         p.fedUp = false;
         p.gesturing = false;
+        // It has sunk in.
+        if (p.puzzled && p.team?.missing === "never" && !fixtures.some((f) => f.teams.includes(p.team!))) {
+          p.puzzled = false;
+          p.sad = true;
+          p.mark = "...";
+        }
         [p.toX, p.toY] = basePosition(true, p);
       }
       return;
@@ -881,13 +961,12 @@ export function createHall(seed: number, stage: Stage): Hall {
     } else if (c.state === "arriving" && c.called.every((w) => w.arrived)) {
       const players = c.called.map((w, k) => {
         w.gone = true;
-        return newPlayer(k, w.shirt, 0, w.x, w.y);
+        return { ...newPlayer(k, w.shirt, 0, w.x, w.y), team: w.team };
       });
       c.called = [];
       c.warmedUp = 0;
-      if (c.booked.length === 3) awaitOpponents(c, players);
+      if (c.fixture?.bye) awaitOpponents(c, players);
       else startMatch(c, players, [0, 0]);
-      c.booked = [];
     }
     if (c.state === "waiting" || c.state === "bye") {
       stepWait(c, dt);
@@ -1067,6 +1146,8 @@ export function createHall(seed: number, stage: Stage): Hall {
     for (const w of walkers) {
       if (!w.sitting && w.pressing === null) moveWalker(w, dt);
       if (w.giving > 0) w.giving -= dt;
+      // On a bench on their own: a look at the way in, every now and then.
+      if (w.sitting && w.team?.missing && w.seat) w.dir = Math.sin(time * 1.1 + w.x) > 0 ? 3 : w.seat.dir;
     }
     stepHuddle(dt);
     for (let i = walkers.length - 1; i >= 0; i--) if (walkers[i]!.gone) walkers.splice(i, 1);
@@ -1144,6 +1225,14 @@ export function createHall(seed: number, stage: Stage): Hall {
     addPlayer,
     stroll,
     register,
+    book: (matches) => {
+      fixtures.push(...matches);
+    },
+    walk: go,
+    standUp,
+    sit: seatPlayer,
+    rest,
+    goHome: (w) => go(w, DOOR, leaveHall),
     after,
     holdArrivals: (seconds) => {
       nextArrival = seconds;
@@ -1176,6 +1265,7 @@ export function createHall(seed: number, stage: Stage): Hall {
   return {
     stage,
     courts,
+    fixtures,
     walkers,
     seats,
     crowd,
@@ -1219,7 +1309,7 @@ function stanceOf(index: number): Stance {
 }
 
 function newPlayer(index: number, shirt: Shirt, step: number, x: number, y: number): Player {
-  return { ...stanceOf(index), x, y, shirt, step, toX: 0, toY: 0, dir: 0, moving: false, swing: 0, swinging: 0, fedUp: false, puzzled: false, gesturing: false };
+  return { ...stanceOf(index), x, y, shirt, step, toX: 0, toY: 0, dir: 0, moving: false, swing: 0, swinging: 0, fedUp: false, puzzled: false, gesturing: false, team: null, mark: null, sad: false };
 }
 
 /* ---------- the clock, the scoreboard and the counts ---------- */
@@ -1237,10 +1327,12 @@ export function signsOf(hall: Hall): Signs {
   const live = hall.courts.filter(isLive);
   const shown = live[Math.floor(hall.time / SCOREBOARD_TURN) % Math.max(1, live.length)];
   const waiting = hall.seats.filter((s) => s.who?.sitting).length;
+  // Who has come, until play begins; then in turn with the rest while the day's first matches are called.
+  const countingIn = hall.expected !== null && (!hall.playing || (hall.fixtures.length > 0 && hall.time % 8 < 4));
   return {
     clock: clockText(hall.clock),
     scoreboard: hall.sign ?? (shown ? `COURT ${shown.n}  ${shown.score.map((n) => String(n).padStart(2, "0")).join("-")}` : "NEXT MATCH SOON"),
-    counts: hall.stage === "awards" ? "ALL GAMES PLAYED" : hall.expected !== null && hall.registered < hall.expected && !hall.playing ? `${hall.registered} OF ${hall.expected} IN` : `${live.length} LIVE ${waiting} WAITING`,
+    counts: hall.stage === "awards" ? "ALL GAMES PLAYED" : countingIn ? `${hall.registered} OF ${hall.expected} IN` : `${live.length} LIVE ${waiting} WAITING`,
   };
 }
 

@@ -31,7 +31,7 @@ import {
 } from "./layout";
 import type { Palette } from "./palette";
 import { clamp, lerp, shuttleProgress, signsOf, type Court, type Hall } from "./sim";
-import { clearSeat, drawPerson, drawSpectator, pixel, spotOf, standColour, stirring, type Spectator } from "./sprites";
+import { clearSeat, drawMark, drawPerson, drawSpectator, pixel, spotOf, standColour, stirring, type Spectator } from "./sprites";
 
 type Context = CanvasRenderingContext2D;
 
@@ -223,14 +223,9 @@ function drawCourt(c: Context, colours: Palette, court: Court, time: number): vo
     c.fillRect(court.x + (court.server ? NET_X + 1 : 0), court.y, NET_X, COURT_WIDTH);
   }
   for (const p of court.players) {
-    drawPerson(c, colours, p.x, p.y, p.dir, p.shirt, { racket: true, swing: p.swing, step: p.moving ? p.step : undefined, arms: p.fedUp, giving: p.gesturing });
-    const over = Math.round(p.y) - 11;
-    if (p.puzzled) drawText(c, "?", Math.round(p.x) - 1, over, colours.knockout);
-    if (!p.fedUp) continue;
-    // An exclamation mark over their head.
-    c.fillStyle = colours.accent;
-    c.fillRect(Math.round(p.x), over + 1, 1, 3);
-    c.fillRect(Math.round(p.x), over + 5, 1, 1);
+    drawPerson(c, colours, p.x, p.y, p.dir, p.shirt, { racket: true, swing: p.swing, step: p.moving ? p.step : undefined, arms: p.fedUp, giving: p.gesturing, sad: p.sad });
+    const mark = p.mark ?? (p.puzzled ? "?" : p.fedUp ? "!" : null);
+    if (mark) drawMark(c, colours, mark, p.x, p.y);
   }
   drawShuttle(c, colours, court);
 }
@@ -258,14 +253,18 @@ export function drawDynamic(c: Context, colours: Palette, hall: Hall, seated: Ca
     // Still outside.
     if (w.pressing !== null && w.wait > 0) continue;
     const walking = w.pressing !== null ? w.patience <= 0 : w.path.length > 0 && w.wait <= 0 && !w.sitting;
-    drawPerson(c, colours, w.x, w.y, w.dir, w.shirt, {
+    const y = w.y - (w.hopping ? Math.round(Math.abs(Math.sin(time * 9 + w.x)) * 2) : 0);
+    drawPerson(c, colours, w.x, y, w.dir, w.shirt, {
       // Rackets stay in their bags until someone has registered.
       racket: w.kind === "player" && w.registered && !w.sitting && hall.stage !== "awards",
       step: walking ? w.step : undefined,
       tube: w.tube,
       prize: w.prize,
       giving: w.giving > 0,
+      sad: w.sad,
+      arms: w.hopping && Math.sin(time * 9 + w.x) > 0,
     });
+    if (w.mark) drawMark(c, colours, w.mark, w.x, y);
   }
   const called = hall.calling.left > 0 ? hall.calling.court : null;
   if (called && Math.sin(time * 10) > 0) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BENCHES, BOTTOM_WALL, CELL_H, CELL_W, COUNTER_Y, COURT_LENGTH, COURT_MIDDLE, COURT_PLACES, COURT_WIDTH, DESK, DOOR, INNER_LANES, MATCH_COURTS, MIDDLE_X, NET_X, STAND_SEATS, TOP_AISLE, TOP_WALL, courtAt, inEntrance, standAt, type CourtPlace, type Point } from "./layout";
-import { createHall, createSeats, isLive, route, signsOf, takeSeat, winsMatch, type Hall, type Walker } from "./sim";
+import { createHall, createSeats, isLive, route, signsOf, takeSeat, winsMatch, type Fixture, type Hall, type Team, type Walker } from "./sim";
 import { spotOf } from "./sprites";
 
 const STEP = 1 / 30;
@@ -333,7 +333,7 @@ describe("the hall", () => {
 describe("registration", () => {
   const pressing = (hall: Hall) => hall.walkers.filter((w) => w.pressing !== null && w.wait <= 0);
 
-  it("crowds the desk for five to six seconds, then lets people go one by one; 46 of the 48 turn up, and play begins by itself", LONG, () => {
+  it("crowds the desk for five to six seconds, then lets people go one by one; 40 of the 48 are in when play begins by itself", LONG, () => {
     const hall = createHall(11, "registration");
     expect(hall.courts.every((c) => c.players.length === 0)).toBe(true);
     expect(hall.expected).toBe(48);
@@ -344,7 +344,7 @@ describe("registration", () => {
     let skipped = 0;
     let atOnce = 0;
     let before = 0;
-    for (let k = 0; k < MINUTE; k++) {
+    for (let k = 0; k < 0.8 * MINUTE; k++) {
       hall.step(STEP);
       const atDesk = pressing(hall).filter((w) => w.y < COUNTER_Y + 9 && w.x > DESK.x - 6).length;
       most = Math.max(most, pressing(hall).filter((w) => w.x > DESK.x - 20).length);
@@ -360,7 +360,7 @@ describe("registration", () => {
     expect(served! - first!).toBeGreaterThanOrEqual(5);
     expect(served! - first!).toBeLessThanOrEqual(6.5);
     expect(atOnce).toBe(1);
-    expect(hall.registered).toBe(46);
+    expect(hall.registered).toBe(40);
     expect(playedAt!).toBeLessThan(40);
   });
 
@@ -387,42 +387,96 @@ describe("registration", () => {
     expect(hall.walkers.filter((w) => w.speed > 50).every((w) => w.wait > 5)).toBe(true);
   });
 
-  it("gives a bye to the two teams whose opponents are a player short, after a wait; every other first match starts from love all", LONG, () => {
+  it("has 36 come together, 4 a little late, 5 after their first match, and 3 never", LONG, () => {
     const hall = createHall(11, "registration");
-    const started = new Map<number, string>();
-    const waits = new Map<number, number>();
-    const fedUp = new Set<number>();
-    const byes = new Set<number>();
-    const used = new Map<number, number>();
-    let said = 0;
+    const here = hall.walkers.filter((w) => w.pressing !== null);
+    expect(here.filter((w) => w.wait <= 5)).toHaveLength(36);
+    expect(here.filter((w) => w.wait > 5)).toHaveLength(4);
+    for (let k = 0; k < 4 * MINUTE; k++) hall.step(STEP);
+    expect(hall.registered).toBe(45);
+    expect(hall.expected).toBe(48);
+  });
+
+  it("gives eight byes, then three; the late find their partners in between, and three leave alone after their second", LONG, () => {
+    const hall = createHall(11, "registration");
+    const byes: { round: number; home: Team; away: Team }[] = [];
+    const matches: Fixture[] = [];
+    const before = hall.courts.map((c) => c.state);
+    const waits = new Map<Fixture, number>();
+    const fedUp = new Set<Fixture>();
+    const reunited = new Map<Team, number>();
+    const gaveUp = new Set<Team>();
+    const problems = new Set<string>();
+    const shirts = new Map<Team, string>();
     let farFromNet = 0;
-    for (let k = 0; k < 4 * MINUTE; k++) {
+    let said = 0;
+    for (let k = 0; k < 9 * MINUTE; k++) {
       hall.step(STEP);
       if (/^COURT \d {2}BYE$/.test(signsOf(hall).scoreboard)) said++;
-      for (const c of hall.courts) {
+      hall.courts.forEach((c, i) => {
+        const was = before[i];
+        before[i] = c.state;
+        const f = c.fixture;
+        if (!f) return;
+        const [home, away] = f.teams;
         if (c.state === "waiting") {
-          waits.set(c.n, (waits.get(c.n) ?? 0) + STEP);
+          waits.set(f, (waits.get(f) ?? 0) + STEP);
           // The team, and the one on their own: puzzled, and after a moment up at the net on the other side.
           const alone = c.players.filter((p) => p.side === 1);
-          expect([c.players.length, alone.length]).toEqual([3, 1]);
-          expect(alone[0]!.puzzled).toBe(true);
-          if (waits.get(c.n)! > 3 && Math.abs(alone[0]!.x - c.x - NET_X) > 11) farFromNet++;
-          if (c.players.some((p) => p.fedUp)) fedUp.add(c.n);
+          expect([c.players.length, alone.length, alone[0]!.puzzled]).toEqual([3, 1, true]);
+          if (waits.get(f)! > 3 && Math.abs(alone[0]!.x - c.x - NET_X) > 11) farFromNet++;
+          if (c.players.some((p) => p.fedUp)) fedUp.add(f);
         }
-        if (c.state === "bye") byes.add(c.n);
-        if (isLive(c) && !started.has(c.n)) started.set(c.n, c.score.join("-"));
-        if (isLive(c)) used.set(c.n, hall.time);
+        if (c.state === "bye" && was !== "bye") byes.push({ round: byes.some((b) => b.home === home || b.away === away) ? 2 : 1, home, away });
+        if (isLive(c) && !c.warmUp && !matches.includes(f)) {
+          matches.push(f);
+          if (c.score.join("-") !== "0-0") problems.add("not from love all");
+        }
+        // Partners stay on one side of the net, in the shirts they came in.
+        for (const p of c.players) {
+          if (p.team !== f.teams[p.side]) problems.add("on the wrong side");
+          if (p.team && shirts.has(p.team) && shirts.get(p.team) !== p.shirt) problems.add("another shirt");
+          if (p.team) shirts.set(p.team, p.shirt);
+        }
+        if (home.shirt === away.shirt) problems.add("both teams in the same shirts");
+      });
+      for (const w of hall.walkers) {
+        if (w.hopping && w.team && !reunited.has(w.team)) {
+          reunited.set(w.team, hall.time);
+          if (hall.walkers.filter((o) => o.team === w.team && o.hopping && o.mark === "!!").length !== 2) problems.add("celebrating alone");
+          if (!byes.some((b) => b.away === w.team)) problems.add("there before the bye");
+          if (matches.some((f) => f.teams.includes(w.team!))) problems.add("there after the second match");
+        }
+        if (w.sad && w.team) {
+          gaveUp.add(w.team);
+          if (byes.filter((b) => b.away === w.team).length !== 2) problems.add("left too soon");
+        }
       }
     }
-    expect(byes.size).toBe(2);
-    expect([...waits.keys()].sort()).toEqual([...byes].sort());
+    expect([...problems]).toEqual([]);
+    expect(byes.map((b) => b.round)).toEqual([...Array<number>(8).fill(1), 2, 2, 2]);
     expect(Math.min(...waits.values())).toBeGreaterThan(12);
-    expect(fedUp).toEqual(byes);
-    expect(said).toBeGreaterThan(0);
-    expect(farFromNet).toBe(0);
-    // The courts with a bye go on to the next teams: none is stuck.
-    expect(started.size).toBe(MATCH_COURTS);
-    expect(new Set(started.values())).toEqual(new Set(["0-0"]));
+    expect(fedUp.size).toBe(11);
+    expect([farFromNet, said > 0]).toEqual([0, true]);
+    expect(reunited.size).toBe(5);
+    expect(gaveUp.size).toBe(3);
+    // They have gone home.
+    expect(hall.walkers.filter((w) => w.sad)).toEqual([]);
+    // Four first matches and five second ones, and nobody has met the same team twice.
+    expect(matches).toHaveLength(9);
+    expect(hall.fixtures).toHaveLength(0);
+    const pairs = [...byes.map((b) => [b.home, b.away]), ...matches.map((f) => f.teams)].map((pair) => pair.map((t) => [...shirts.keys()].indexOf(t!)).sort().join(" v "));
+    expect(new Set(pairs).size).toBe(20);
+  });
+
+  it("goes on by itself after the first two rounds", LONG, () => {
+    const hall = createHall(11, "registration");
+    const used = new Set<number>();
+    for (let k = 0; k < 12 * MINUTE; k++) {
+      hall.step(STEP);
+      if (hall.time > 5 * 60) for (const c of hall.courts) if (isLive(c)) used.add(c.n);
+    }
+    expect(used.size).toBe(MATCH_COURTS);
   });
 });
 

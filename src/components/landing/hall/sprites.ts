@@ -1,3 +1,4 @@
+import { drawText } from "./font";
 import { stairHeight, standX, type StandSeat } from "./layout";
 import type { Palette } from "./palette";
 
@@ -9,6 +10,9 @@ export type Direction = 0 | 1 | 2 | 3;
 
 /** A place with a prize. */
 export type Place = 1 | 2 | 3;
+
+/** What shows over someone's head: at a loss, startled or delighted, or let down. */
+export type Mark = "?" | "!" | "!!" | "...";
 
 export function pixel(c: CanvasRenderingContext2D, x: number, y: number, colour: string): void {
   c.fillStyle = colour;
@@ -29,11 +33,25 @@ export interface PersonLook {
   giving?: boolean;
   /** Arms flung out: fed up, or (an umpire) making a call. */
   arms?: boolean;
+  /** Let down: head hanging, racket trailing. */
+  sad?: boolean;
+}
+
+/** A mark over someone's head; `x`, `y` is the middle of them. */
+export function drawMark(c: CanvasRenderingContext2D, colours: Palette, mark: Mark, atX: number, atY: number): void {
+  const x = Math.round(atX);
+  const y = Math.round(atY);
+  if (mark === "...") {
+    for (const k of [-2, 0, 2]) pixel(c, x + k, y - 6, colours.muted);
+    return;
+  }
+  drawText(c, mark, x - 1 - (mark.length - 1) * 2, y - 11, mark === "?" ? colours.knockout : colours.accent);
 }
 
 type Offset = readonly [number, number];
 const RACKET_BACK: readonly [Offset, Offset, Offset] = [[-1, 3], [-2, 4], [-3, 4]];
 const RACKET_THROUGH: readonly [Offset, Offset, Offset] = [[2, 2], [3, 1], [4, 1]];
+const RACKET_TRAILING: readonly [Offset, Offset, Offset] = [[-1, 2], [-2, 2], [-4, 2]];
 const RACKET_READY: readonly [Offset, Offset, Offset] = [[1, 3], [2, 3], [3, 4]];
 
 /** Someone from above: shoulders, head, and what they carry. Offsets are forward and to their right. */
@@ -58,10 +76,11 @@ export function drawPerson(c: CanvasRenderingContext2D, colours: Palette, atX: n
   dot(1, 0, colours.accentForeground);
   dot(1, -1, shirt);
   dot(1, 1, shirt);
-  dot(0, -1, colours.accentForeground);
+  if (look.sad) dot(2, 0, colours.accentForeground);
+  else dot(0, -1, colours.accentForeground);
   if (look.racket) {
     const swing = look.swing ?? 0;
-    const [grip, shaft, head] = swing < -0.3 ? RACKET_BACK : swing > 0.3 ? RACKET_THROUGH : RACKET_READY;
+    const [grip, shaft, head] = look.sad ? RACKET_TRAILING : swing < -0.3 ? RACKET_BACK : swing > 0.3 ? RACKET_THROUGH : RACKET_READY;
     dot(grip[0], grip[1], shirt);
     dot(shaft[0], shaft[1], colours.muted);
     dot(head[0], head[1], colours.knockout);
