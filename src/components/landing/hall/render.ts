@@ -210,6 +210,9 @@ function drawOfficials(c: Context, colours: Palette, court: Court): void {
   } else drawText(c, "- -", boardX + 5, boardY + 1, colours.dim);
 }
 
+/** How far off the floor someone jumping up and down is. */
+const hop = (time: number, x: number): number => Math.round(Math.abs(Math.sin(time * 9 + x)) * 2);
+
 function drawCourt(c: Context, colours: Palette, court: Court, time: number): void {
   if (!court.warmUp && court.state === "arriving" && Math.sin(time * 8) > 0) {
     c.fillStyle = colours.callWash;
@@ -223,9 +226,17 @@ function drawCourt(c: Context, colours: Palette, court: Court, time: number): vo
     c.fillRect(court.x + (court.server ? NET_X + 1 : 0), court.y, NET_X, COURT_WIDTH);
   }
   for (const p of court.players) {
-    drawPerson(c, colours, p.x, p.y, p.dir, p.shirt, { racket: true, swing: p.swing, step: p.moving ? p.step : undefined, arms: p.fedUp, giving: p.gesturing, sad: p.sad });
+    const y = p.y - (p.hopping ? hop(time, p.x) : 0) + (p.hurt && p.moving && Math.sin(p.step) > 0 ? 1 : 0);
+    drawPerson(c, colours, p.x, y, p.dir, p.shirt, {
+      racket: true,
+      swing: p.swing,
+      step: p.moving ? p.step : undefined,
+      arms: p.fedUp || (p.hopping && Math.sin(time * 9 + p.x) > 0),
+      giving: p.gesturing,
+      sad: p.sad,
+    });
     const mark = p.mark ?? (p.puzzled ? "?" : p.fedUp ? "!" : null);
-    if (mark) drawMark(c, colours, mark, p.x, p.y);
+    if (mark) drawMark(c, colours, mark, p.x, y);
   }
   drawShuttle(c, colours, court);
 }
@@ -253,12 +264,13 @@ export function drawDynamic(c: Context, colours: Palette, hall: Hall, seated: Ca
     // Still outside.
     if (w.pressing !== null && w.wait > 0) continue;
     const walking = w.pressing !== null ? w.patience <= 0 : w.path.length > 0 && w.wait <= 0 && !w.sitting;
-    const y = w.y - (w.hopping ? Math.round(Math.abs(Math.sin(time * 9 + w.x)) * 2) : 0);
+    const y = w.y - (w.hopping ? hop(time, w.x) : 0) + (w.hurt && walking && Math.sin(w.step) > 0 ? 1 : 0);
     drawPerson(c, colours, w.x, y, w.dir, w.shirt, {
       // Rackets stay in their bags until someone has registered.
       racket: w.kind === "player" && w.registered && !w.sitting && hall.stage !== "awards",
       step: walking ? w.step : undefined,
       tube: w.tube,
+      box: w.box,
       prize: w.prize,
       giving: w.giving > 0,
       sad: w.sad,

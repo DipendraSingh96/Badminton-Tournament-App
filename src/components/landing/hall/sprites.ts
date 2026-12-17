@@ -11,8 +11,8 @@ export type Direction = 0 | 1 | 2 | 3;
 /** A place with a prize. */
 export type Place = 1 | 2 | 3;
 
-/** What shows over someone's head: at a loss, startled or delighted, or let down. */
-export type Mark = "?" | "!" | "!!" | "...";
+/** What shows over someone's head: at a loss, startled or delighted, angry, let down, or bringing first aid. */
+export type Mark = "?" | "!" | "!!" | "#" | "..." | "+";
 
 export function pixel(c: CanvasRenderingContext2D, x: number, y: number, colour: string): void {
   c.fillStyle = colour;
@@ -27,6 +27,8 @@ export interface PersonLook {
   step?: number;
   /** Carrying a tube of shuttles. */
   tube?: boolean;
+  /** Carrying a first-aid box. */
+  box?: boolean;
   /** Holding a prize out in front: a cup, or a medal for second and third. */
   prize?: Place | null;
   /** Both arms out, handing something over. */
@@ -43,6 +45,24 @@ export function drawMark(c: CanvasRenderingContext2D, colours: Palette, mark: Ma
   const y = Math.round(atY);
   if (mark === "...") {
     for (const k of [-2, 0, 2]) pixel(c, x + k, y - 6, colours.muted);
+    return;
+  }
+  if (mark === "+") {
+    // Big, to be found at a glance: a red cross with a pale edge.
+    for (const [colour, edge] of [[colours.foreground, 1], [colours.red, 0]] as const) {
+      c.fillStyle = colour;
+      c.fillRect(x - 1 - edge, y - 16 - edge, 3 + 2 * edge, 9 + 2 * edge);
+      c.fillRect(x - 4 - edge, y - 13 - edge, 9 + 2 * edge, 3 + 2 * edge);
+    }
+    return;
+  }
+  if (mark === "#") {
+    // Wider than a letter, or it reads as an H.
+    c.fillStyle = colours.red;
+    for (const k of [-1, 1]) {
+      c.fillRect(x + k, y - 11, 1, 5);
+      c.fillRect(x - 2, y - 9 + k, 5, 1);
+    }
     return;
   }
   drawText(c, mark, x - 1 - (mark.length - 1) * 2, y - 11, mark === "?" ? colours.knockout : colours.accent);
@@ -91,6 +111,9 @@ export function drawPerson(c: CanvasRenderingContext2D, colours: Palette, atX: n
   if (look.tube) {
     dot(1, 3, colours.foreground);
     dot(2, 3, colours.foreground);
+  }
+  if (look.box) {
+    for (const u of [-1, 0, 1]) for (const v of [3, 4]) dot(u, v, u === 0 ? colours.red : colours.foreground);
   }
   if (look.arms) {
     for (const v of [-3, 3]) {

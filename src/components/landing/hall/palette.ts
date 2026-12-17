@@ -14,6 +14,8 @@ export interface Palette {
   accent: string;
   accentForeground: string;
   bronze: string;
+  /** Anger, and first aid. */
+  red: string;
   /** Court lines, and quieter lines and labels. */
   line: string;
   dim: string;
@@ -78,6 +80,7 @@ export function paletteFrom(read: (variable: string) => string): Palette {
     accent: solid(accent),
     accentForeground: solid(colour("--primary-foreground")),
     bronze: solid(colour("--tl-bronze")),
+    red: solid(colour("--destructive")),
     line: fade(foreground, 0.72),
     dim: fade(foreground, 0.28),
     floorboard: fade(foreground, 0.018),

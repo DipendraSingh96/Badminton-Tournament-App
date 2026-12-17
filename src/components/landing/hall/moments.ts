@@ -1,0 +1,340 @@
+import { COUNTER_Y, COURT_LENGTH, COURT_MIDDLE, COURT_WIDTH, DESK, NET_X, type Point } from "./layout";
+import { isLive, otherSide, type Court, type Flight, type Player, type Seat, type Side, type Walker } from "./sim";
+
+// Small things that happen now and then while play is on: a close finish that
+// draws a crowd, a shuttle on the wrong court, a last call for someone who is
+// chatting, someone hurt. The last three take turns, so there is one at a time.
+// Each is written as a script that goes on a little with every step.
+
+/** Seconds before the first of each, then between one and the next. */
+const STRAY = { first: 9, every: [26, 34] } as const;
+const LAST_CALL = { first: 40, every: [50, 70] } as const;
+const INJURY = { first: 62, every: [105, 135] } as const;
+/** Most people who get up to watch a close finish, and how many stay on the benches. */
+const ONLOOKERS = 8;
+const STAY_SEATED = 4;
+/** Round a court, off its lines and clear of the umpire and the scoreboard. */
+const ROUND_A_COURT: readonly Point[] = [
+  [-6, 12],
+  [COURT_LENGTH + 5, 12],
+  [-6, 30],
+  [COURT_LENGTH + 5, 30],
+  [12, -4],
+  [COURT_LENGTH - 12, -4],
+  [28, -4],
+  [COURT_LENGTH - 28, -4],
+];
+
+/** What the moments need of the hall. */
+export interface Floor {
+  random: { next: () => number; between: (a: number, b: number) => number; pick: <T>(list: readonly T[]) => T };
+  courts: readonly Court[];
+  walkers: readonly Walker[];
+  seats: readonly Seat[];
+  go: (w: Walker, to: Point, then: (w: Walker) => void) => void;
+  leaveHall: (w: Walker) => void;
+  seatPlayer: (w: Walker, court?: Court) => void;
+  standUp: (w: Walker) => void;
+  /** Back to play, the point played again. */
+  resume: (c: Court) => void;
+  /** A volunteer, at the desk. */
+  addVolunteer: (look: Partial<Walker>) => Walker;
+  endMatch: (c: Court, winner: Side) => void;
+  say: (text: string, seconds: number) => void;
+  /** Waiting for a match of their own. */
+  isBooked: (w: Walker) => boolean;
+}
+
+export interface Moments {
+  step: (dt: number) => void;
+  /** The court a shot from this one strays on to; null for nearly all of them. */
+  astray: (c: Court) => Court | null;
+  /** A stray shuttle has come down. */
+  landed: (c: Court, flight: Flight) => void;
+  /** Players have been called to a court from their warm-up. */
+  called: (c: Court) => void;
+  readonly nailBiter: Court | null;
+}
+
+/** Goes on at each step; what it is given back is the length of the step. */
+type Script = Generator<void, void, number>;
+
+function* pause(seconds: number): Script {
+  for (let left = seconds; left > 0; ) left -= yield;
+}
+
+/** Waits for something, but not for ever. */
+function* until(done: () => boolean, most = 30): Script {
+  for (let left = most; left > 0 && !done(); ) left -= yield;
+}
+
+const there = (c: Court, p: Player): boolean => Math.hypot(c.x + p.toX - p.x, c.y + p.toY - p.y) < 1;
+
+export function createMoments(floor: Floor): Moments {
+  const { random, courts, go } = floor;
+  /** The one of the three going on; and the close finish, which has a place of its own. */
+  let turn: Script | null = null;
+  let close: Script | null = null;
+  let nailBiter: Court | null = null;
+  let toStray: number = STRAY.first;
+  let toLastCall: number = LAST_CALL.first;
+  let toInjury: number = INJURY.first;
+  /** So far: one in three has to retire, the second to begin with. */
+  let injuries = 0;
+  /** A shot is on its way to the wrong court. */
+  let straying = false;
+
+  /** In the middle of a match, with nothing else the matter. */
+  const inPlay = (c: Court) => c !== nailBiter && c.winner === null && c.knockUp === 0 && (c.state === "serve" || c.state === "flight" || c.state === "dead");
+
+  function stop(c: Court): void {
+    c.state = "stopped";
+    for (const p of c.players) [p.toX, p.toY] = [p.x - c.x, p.y - c.y];
+  }
+
+  /* a shuttle on the wrong court */
+
+  function* strayShuttle(c: Court, f: Flight, other: Court): Script {
+    const down = other.y > c.y;
+    const [towards, back] = down ? ([1, 3] as const) : ([3, 1] as const);
+    const { hitter } = f;
+    stop(c);
+    // It may have come down between two matches: then there is nobody to mind.
+    const disturbed = inPlay(other);
+    if (disturbed) {
+      stop(other);
+      other.flight = null;
+      for (const p of other.players) Object.assign(p, { looking: back, mark: "#" });
+    }
+    for (const p of c.players) p.looking = towards;
+    const fuming = function* (seconds: number): Script {
+      for (let left = seconds; left > 0; ) {
+        left -= yield;
+        if (disturbed) other.players.forEach((p, k) => (p.fedUp = Math.sin(left * 7 + k * 2) > 0.2));
+      }
+    };
+    yield* fuming(1.2);
+    // Over goes whoever hit it, taking their time; the others look at their feet.
+    for (const p of c.players) p.sad = true;
+    hitter.pace = 0.5;
+    const edge = other.y - c.y + (down ? -4 : COURT_WIDTH + 3);
+    [hitter.toX, hitter.toY] = [f.toX, edge];
+    for (let left = 14; left > 0 && !there(c, hitter); left -= 0.5) yield* fuming(0.5);
+    // Sorry, sorry.
+    for (let k = 0; k < 3; k++) {
+      hitter.gesturing = k % 2 === 0;
+      yield* fuming(0.5);
+    }
+    hitter.gesturing = false;
+    if (disturbed) for (const p of other.players) Object.assign(p, { mark: null, fedUp: false });
+    hitter.toY = f.toY + (down ? -2 : 2);
+    yield* until(() => there(c, hitter), 4);
+    yield* pause(0.4);
+    c.flight = null;
+    Object.assign(hitter, { pace: 1.2, sad: false, looking: back });
+    [hitter.toX, hitter.toY] = [f.toX, down ? COURT_WIDTH - 8 : 8];
+    yield* until(() => (down ? hitter.y < other.y - 5 : hitter.y > other.y + COURT_WIDTH + 5), 5);
+    if (disturbed) floor.resume(other);
+    yield* until(() => there(c, hitter), 5);
+    floor.resume(c);
+  }
+
+  /* a last call */
+
+  function* lastCall(c: Court): Script {
+    const missing = c.called.filter((_, k) => k % 2 === 1);
+    const others = c.called.filter((_, k) => k % 2 === 0);
+    // Instead of the court they make for a bench some way off.
+    const benchBy = random.pick(courts.filter((o) => Math.abs(o.row - c.row) > 1 && !o.warmUp));
+    for (const w of missing) {
+      w.path = [];
+      w.wait = 0;
+      floor.seatPlayer(w, benchBy);
+    }
+    yield* until(() => others.every((w) => w.arrived) && missing.every((w) => w.sitting), 40);
+    const chat = function* (done: () => boolean, most: number): Script {
+      for (let left = most; left > 0 && !done(); ) {
+        left -= yield;
+        missing.forEach((w, k) => {
+          if (w.sitting) w.dir = Math.sin(left * 2) > -0.4 ? (k % 2 ? 3 : 1) : (w.seat?.dir ?? w.dir);
+        });
+      }
+    };
+    yield* chat(() => false, 2);
+    floor.say(`COURT ${c.n}  LAST CALL`, 10);
+    const runner = floor.addVolunteer({ mark: "!" });
+    let found = false;
+    const seat = missing[0]?.seat;
+    const beside: Point = seat ? [seat.x + (seat.dir === 0 ? 5 : -5), seat.y] : [c.x - 6, c.y + COURT_MIDDLE];
+    go(runner, seat ? [seat.x, seat.y] : beside, () => {
+      found = true;
+    });
+    // Not on to their laps.
+    if (seat) runner.path[runner.path.length - 1] = beside;
+    yield* chat(() => found, 20);
+    runner.dir = seat?.dir === 0 ? 2 : 0;
+    runner.giving = 1.2;
+    yield* pause(0.8);
+    const stands = missing.length > 1 ? [-0.4, 0.4] : [0];
+    missing.forEach((w, k) => {
+      if (w.seat) floor.standUp(w);
+      w.mark = "!";
+      w.speed = 76;
+      const side = NET_X + 22 + (missing.length > 1 ? k * 12 : 0);
+      go(w, [c.x + side, c.y + COURT_MIDDLE + stands[k]! * 20], (arrived) => {
+        arrived.arrived = true;
+        arrived.mark = null;
+      });
+    });
+    runner.mark = null;
+    runner.speed = 34;
+    // Back by the lane in front of the bench.
+    if (seat) {
+      [runner.x, runner.y] = [seat.x, seat.y];
+      go(runner, [DESK.x + DESK.w / 2, COUNTER_Y], floor.leaveHall);
+      runner.path.shift();
+      [runner.x, runner.y] = beside;
+    } else go(runner, [DESK.x + DESK.w / 2, COUNTER_Y], floor.leaveHall);
+    yield* until(() => missing.every((w) => w.arrived), 25);
+  }
+
+  /* someone hurt */
+
+  function* injury(c: Court): Script {
+    const hurt = random.pick(c.players);
+    stop(c);
+    c.flight = null;
+    hurt.hurt = true;
+    hurt.mark = "!";
+    hurt.pace = 0.3;
+    // A few steps on one leg, then no further.
+    hurt.toX = hurt.x - c.x + (hurt.side ? 6 : -6);
+    for (const p of c.players) if (p !== hurt) p.looking = p.side === hurt.side ? null : hurt.side ? 0 : 2;
+    yield* pause(1.6);
+    hurt.mark = null;
+    hurt.sad = true;
+    const aid = floor.addVolunteer({ mark: "+", box: true, speed: 70 });
+    let come = false;
+    go(aid, [hurt.x + (hurt.side ? 7 : -7), hurt.y], () => {
+      come = true;
+    });
+    // The rest gather round, at a distance.
+    for (const p of c.players) if (p !== hurt) [p.toX, p.toY, p.pace] = [p.side === hurt.side ? hurt.x - c.x : NET_X + (p.side ? 5 : -5), p.side === hurt.side ? (hurt.y - c.y > COURT_MIDDLE ? hurt.y - c.y - 10 : hurt.y - c.y + 10) : p.y - c.y, 0.5];
+    yield* until(() => come, 20);
+    aid.dir = hurt.side ? 2 : 0;
+    for (let k = 0; k < 4; k++) {
+      aid.giving = 0.6;
+      yield* pause(1);
+    }
+    const leave = () => {
+      aid.speed = 40;
+      go(aid, [DESK.x + DESK.w / 2, COUNTER_Y], floor.leaveHall);
+    };
+    if (injuries++ % 3 === 1) {
+      // That is the end of it.
+      floor.say(`COURT ${c.n}  RETIRED`, 5);
+      leave();
+      floor.endMatch(c, otherSide(hurt.side));
+    } else {
+      // Up again, and everyone is glad of it.
+      hurt.sad = false;
+      hurt.hurt = false;
+      hurt.hopping = true;
+      for (const p of c.players) if (p !== hurt) p.gesturing = true;
+      leave();
+      yield* pause(1.4);
+      floor.resume(c);
+    }
+    // The cross goes when they are off the court.
+    yield* until(() => aid.gone || aid.x < c.cellX || aid.x > c.cellX + COURT_LENGTH + 18 || aid.y < c.cellY || aid.y > c.cellY + 57, 12);
+    aid.mark = null;
+  }
+
+  /* twenty all */
+
+  function* closeFinish(c: Court): Script {
+    const free = floor.seats.flatMap(({ who }) => (who?.sitting && !who.resting && !who.team?.missing && !floor.isBooked(who) && !courts.some((o) => o.called.includes(who)) ? [who] : []));
+    const nearest = free.sort((a, b) => Math.hypot(a.x - c.x - NET_X, a.y - c.y) - Math.hypot(b.x - c.x - NET_X, b.y - c.y)).slice(0, Math.max(0, Math.min(ONLOOKERS, free.length - STAY_SEATED)));
+    const watching: Walker[] = [];
+    nearest.forEach((w, k) => {
+      const [x, y] = ROUND_A_COURT[k]!;
+      floor.standUp(w);
+      w.speed = 46;
+      go(w, [c.x + x, c.y + y], (arrived) => {
+        arrived.dir = x < 0 ? 0 : x > COURT_LENGTH ? 2 : 1;
+        watching.push(arrived);
+      });
+    });
+    const { players } = c;
+    let points = c.score[0] + c.score[1];
+    let jumping = 0;
+    while (c.players === players && c.state !== "handshake") {
+      const dt = yield;
+      if (jumping > 0) jumping -= dt;
+      // Up they go at every point.
+      if (c.score[0] + c.score[1] !== points) {
+        points = c.score[0] + c.score[1];
+        jumping = 0.9;
+      }
+      for (const w of watching) w.hopping = jumping > 0;
+    }
+    for (const w of watching) Object.assign(w, { hopping: true, mark: "!" });
+    yield* pause(2.4);
+    for (const w of nearest) {
+      w.hopping = false;
+      w.mark = null;
+      w.speed = 32;
+      w.path = [];
+      floor.seatPlayer(w, c);
+    }
+    nailBiter = null;
+  }
+
+  return {
+    get nailBiter() {
+      return nailBiter;
+    },
+    step(dt) {
+      toStray -= dt;
+      toLastCall -= dt;
+      toInjury -= dt;
+      if (!close) {
+        const tight = courts.find((c) => isLive(c) && inPlay(c) && c.score[0] >= 20 && c.score[1] >= 20);
+        if (tight) {
+          nailBiter = tight;
+          close = closeFinish(tight);
+          close.next();
+        }
+      } else if (close.next(dt).done) close = null;
+
+      if (turn) {
+        if (turn.next(dt).done) turn = null;
+      } else if (toInjury <= 0 && !straying) {
+        const able = courts.filter((c) => isLive(c) && inPlay(c) && c.state === "dead");
+        if (able.length === 0) return;
+        toInjury = random.between(...INJURY.every);
+        turn = injury(random.pick(able));
+        turn.next();
+      }
+    },
+    astray(c) {
+      if (turn || straying || toStray > 0 || !isLive(c) || c === nailBiter) return null;
+      const beside = courts.filter((o) => o.col === c.col && Math.abs(o.row - c.row) === 1 && o.players.length > 0 && inPlay(o));
+      if (beside.length === 0) return null;
+      toStray = random.between(...STRAY.every);
+      straying = true;
+      return random.pick(beside);
+    },
+    landed(c, flight) {
+      straying = false;
+      turn = strayShuttle(c, flight, flight.stray!);
+      turn.next();
+    },
+    called(c) {
+      if (turn || straying || toLastCall > 0) return;
+      toLastCall = random.between(...LAST_CALL.every);
+      turn = lastCall(c);
+      turn.next();
+    },
+  };
+}
