@@ -22,7 +22,7 @@ interface Controls {
   /** The stage to open, and how many times one has been asked for: asking again plays it again. */
   opening: { stage: Stage; asked: number };
   open: (stage: Stage) => void;
-  /** The stage the hall has got to: registration turns into the tournament by itself. */
+  /** The stage the hall has got to: the day goes on by itself. */
   showing: Stage;
   reach: (stage: Stage) => void;
 }

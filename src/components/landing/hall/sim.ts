@@ -78,6 +78,8 @@ const OPENING_MINUTE: Readonly<Record<Stage, number>> = { registration: 8 * 60 +
 /** Mid-tournament opens with one match at twenty all, and one nearly over, so that others are soon called. */
 const NEARLY_OVER: { court: number; score: Readonly<Score> } = { court: 2, score: [18, 9] };
 const CLOSE_MATCH: { court: number; score: Readonly<Score> } = { court: 5, score: [20, 20] };
+/** Seconds of play before the finals: longer after registration, for its first two rounds. */
+const PLAY_FOR: Readonly<Partial<Record<Stage, number>>> = { registration: 210, tournament: 180 };
 /** Seconds each court stays on the scoreboard. */
 const SCOREBOARD_TURN = 3;
 /** How many of those who come to play come as a pair, for doubles; the rest play singles. */
@@ -566,6 +568,8 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
   let skip: (() => void) | null = null;
   let podium = lastFour;
   let finished = false;
+  /** Seconds since play began. */
+  let playedFor = 0;
 
   const courts: Court[] = COURT_PLACES.map((place) => ({
     ...place,
@@ -1497,6 +1501,7 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
   function step(dt: number): void {
     time += dt;
     clock += dt * 0.2;
+    if (playing) playedFor += dt;
     for (const timer of [...timers]) {
       timer.left -= dt;
       if (timer.left > 0) continue;
@@ -1745,7 +1750,8 @@ export function createHall(seed: number, stage: Stage, lastFour: Podium = LAST_F
       return podium;
     },
     get over() {
-      return finished;
+      // The finals say when they are; before them it is a matter of time, but not in the middle of something.
+      return finished || (playedFor >= (PLAY_FOR[stage] ?? Infinity) && moments.quiet);
     },
     get lastWave() {
       return lastWave;

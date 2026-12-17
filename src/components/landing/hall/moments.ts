@@ -50,6 +50,8 @@ export interface Moments {
   /** Players have been called to a court from their warm-up. */
   called: (c: Court) => void;
   readonly nailBiter: Court | null;
+  /** Nothing is going on. */
+  readonly quiet: boolean;
 }
 
 /** Goes on at each step; what it is given back is the length of the step. */
@@ -342,6 +344,9 @@ export function createMoments(floor: Floor): Moments {
   }
 
   return {
+    get quiet() {
+      return !turn && !close && !straying;
+    },
     get nailBiter() {
       return nailBiter;
     },

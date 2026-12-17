@@ -770,6 +770,31 @@ describe("the finals", () => {
   });
 });
 
+describe("the day", () => {
+  it("goes on to the finals after some minutes of play, not in the middle of something", LONG, () => {
+    for (const [stage, from, to] of [["registration", 235, 330], ["tournament", 180, 280]] as const) {
+      const hall = createHall(11, stage);
+      let lonely = 0;
+      while (!hall.over && hall.time < 600) {
+        hall.step(STEP);
+        if (hall.walkers.some((w) => w.mark === "...")) lonely = hall.time;
+      }
+      expect(hall.time).toBeGreaterThan(from);
+      expect(hall.time).toBeLessThan(to);
+      expect(hall.nailBiter).toBeNull();
+      expect(hall.courts.some((c) => c.state === "stopped")).toBe(false);
+      // Those left on their own have gone home by then.
+      if (stage === "registration") expect(lonely).toBeLessThan(hall.time - 5);
+    }
+  });
+
+  it("ends with the awards", LONG, () => {
+    const hall = createHall(11, "awards");
+    for (let k = 0; k < 8 * MINUTE; k++) hall.step(STEP);
+    expect(hall.over).toBe(false);
+  });
+});
+
 describe("awards", () => {
   it("call up both pairs in third, then second, then the champions, in the colours they played in, with no match going on", () => {
     const podium = { first: 2, second: 7, third: [10, 1] } as const;

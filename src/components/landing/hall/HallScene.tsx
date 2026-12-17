@@ -14,6 +14,8 @@ const SEED = 11;
 const HEAD_START: Readonly<Record<Stage, number>> = { registration: 2.5, tournament: 2, finals: 2.5, awards: 0.5 };
 /** And when it is shown as a still picture: the crowd at the desk, and the champion with the cup. */
 const STILL_AT: Readonly<Record<Stage, number>> = { registration: 8, tournament: 2, finals: 6, awards: 19 };
+/** The day plays through by itself, and ends with the awards. */
+const NEXT: Readonly<Partial<Record<Stage, Stage>>> = { registration: "finals", tournament: "finals", finals: "awards" };
 const STEP = 1 / 30;
 /** A frame moves the hall on by this much at most, however late it is. */
 const LONGEST_FRAME = 0.05;
@@ -74,8 +76,16 @@ export function HallScene() {
       const wasPlaying = hall.playing;
       hall.step(last === null ? FIRST_FRAME : Math.min(LONGEST_FRAME, (now - last) / 1000 || FIRST_FRAME));
       if (hall.playing && !wasPlaying) reach("tournament");
-      if (hall.over) podium = hall.podium;
-      if (hall.skip && !skipping) {
+      if (hall.over && !moving) {
+        // On to the next part of the day.
+        if (hall.stage === "finals") podium = hall.podium;
+        const next = NEXT[hall.stage];
+        if (next) {
+          moving = true;
+          reach(next);
+          fade(() => begin(next));
+        }
+      } else if (hall.skip && !skipping) {
         skipping = true;
         fade(() => {
           skipping = false;
@@ -95,8 +105,10 @@ export function HallScene() {
     /** Who won the finals, if they have been watched to the end. */
     let podium: Podium | undefined;
     let skipping = false;
+    let moving = false;
     const begin = (stage: Stage) => {
       skipping = false;
+      moving = false;
       hall = createHall(SEED, stage, stage === "awards" ? podium : undefined);
       for (let t = 0; t < (still ? STILL_AT : HEAD_START)[stage]; t += STEP) hall.step(STEP);
       draw();
